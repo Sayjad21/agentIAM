@@ -1,0 +1,378 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AgentIAM — 3-minute pitch</title>
+<style>
+  :root{
+    --paper:#F3EFE6; --paper2:#EAE4D7; --card:#FBF9F4; --ink:#151515; --body:#2a2824; --mute:#5E5A52; --rule:#CFC7B6; --rule2:#E6E0D3;
+    --green:#0B6B4F; --green-soft:#D8E8DF; --red:#B3261E; --red-soft:#F3D9D5; --amber:#9A6200; --amber-soft:#F2E4C6;
+    --sans:"Inter","Segoe UI","Helvetica Neue",Arial,sans-serif;
+    --serif:"Iowan Old Style","Palatino Linotype",Palatino,Georgia,serif;
+    --mono:"JetBrains Mono","SFMono-Regular",Consolas,"Liberation Mono",monospace;
+  }
+  *{box-sizing:border-box;margin:0;padding:0}
+  html,body{height:100%;background:#1b1a18;overflow:hidden}
+  body{font-family:var(--sans);color:var(--ink);-webkit-font-smoothing:antialiased}
+  #viewport{position:fixed;inset:0;display:flex;align-items:center;justify-content:center}
+  #stage{width:1600px;height:900px;position:relative;transform-origin:center center;background:var(--paper);overflow:hidden}
+  .slide{position:absolute;inset:0;padding:72px 96px 84px;display:none;flex-direction:column}
+  .slide.on{display:flex}
+  .slide > .kicker{margin-bottom:auto}
+  .slide::after{content:"";margin-top:auto;padding-bottom:16px}
+  .kicker{font-family:var(--mono);font-size:18px;letter-spacing:.14em;text-transform:uppercase;color:var(--mute);display:flex;gap:18px;align-items:center}
+  .kicker b{color:var(--ink);font-weight:600}
+  .kicker .t{margin-left:auto}
+  h1{font-family:var(--serif);font-weight:500;line-height:1.02;letter-spacing:-.015em}
+  h2{font-family:var(--serif);font-weight:500;font-size:56px;line-height:1.07;letter-spacing:-.005em;max-width:1320px}
+  h3{font-size:23px;font-weight:650;letter-spacing:-.005em}
+  p,li{font-size:22px;line-height:1.42;color:var(--body)}
+  .mute{color:var(--mute)} .mono{font-family:var(--mono)}
+  .ok{color:var(--green)} .no{color:var(--red)} .hold{color:var(--amber)}
+  .foot{position:absolute;left:96px;right:96px;bottom:34px;display:flex;justify-content:space-between;font-family:var(--mono);font-size:15px;color:var(--mute);letter-spacing:.06em}
+  .grid3{display:grid;grid-template-columns:repeat(3,1fr);gap:26px}
+  .card{background:var(--card);border:1px solid var(--rule);padding:26px 28px;border-radius:4px}
+  .card .n{font-family:var(--mono);font-size:15px;letter-spacing:.1em;color:var(--mute);margin-bottom:12px}
+  .card h3{margin-bottom:10px}
+  .card p{font-size:20px}
+  .card .proof{font-family:var(--mono);font-size:16px;color:var(--green);margin-top:12px}
+  .tag{display:inline-block;font-family:var(--mono);font-size:14px;padding:3px 9px;border-radius:3px;letter-spacing:.04em}
+  .tag.g{background:var(--green-soft);color:var(--green)}
+  .tag.r{background:var(--red-soft);color:var(--red)}
+  .tag.a{background:var(--amber-soft);color:var(--amber)}
+  .tag.k{background:var(--paper2);color:var(--mute)}
+  .lede{font-size:22px;color:var(--mute);margin-top:22px;max-width:1300px}
+
+  /* 1 title */
+  .title-wrap h1{font-size:150px}
+  .title-wrap .line{font-family:var(--serif);font-size:46px;margin-top:22px;color:var(--body)}
+  .receipt{position:absolute;right:96px;top:150px;width:440px;background:var(--card);border:1px solid var(--rule);padding:26px 28px;font-family:var(--mono);font-size:17px;line-height:1.75}
+  .receipt .row{display:flex;justify-content:space-between}
+  .receipt .hr{border-top:1px dashed var(--rule);margin:10px 0}
+
+  /* 2 problem */
+  .quote{font-family:var(--serif);font-size:28px;line-height:1.35;border-left:3px solid var(--ink);padding-left:24px;margin-top:30px;max-width:1200px;color:var(--body)}
+
+  /* 3 solution */
+  .diff{margin-top:30px;display:grid;grid-template-columns:auto 1fr;gap:0;border:1.5px solid var(--ink);border-radius:4px;overflow:hidden}
+  .diff .l{background:var(--ink);color:var(--paper);font-family:var(--mono);font-size:15px;letter-spacing:.12em;text-transform:uppercase;padding:20px 22px;display:flex;align-items:center}
+  .diff .r{padding:18px 24px;font-size:22px}
+
+  /* 4 flow */
+  .flow{display:grid;grid-template-columns:1fr 64px 1.3fr 64px 1fr;align-items:stretch}
+  .flow .arrow{display:flex;align-items:center;justify-content:center;font-size:40px;color:var(--mute)}
+  .box{background:var(--card);border:1px solid var(--rule);border-radius:4px;padding:24px 26px}
+  .box .lab{font-family:var(--mono);font-size:15px;letter-spacing:.12em;text-transform:uppercase;color:var(--mute);margin-bottom:12px}
+  .box li{font-size:20px;list-style:none;padding:8px 0;border-top:1px solid var(--rule2)}
+  .box li:first-of-type{border-top:0}
+  .box .sub{font-size:16px;color:var(--mute)}
+  .box.core{border:2px solid var(--ink)}
+  .steps{display:grid;grid-template-columns:repeat(2,1fr);gap:4px 18px;margin-top:4px}
+  .steps span{font-family:var(--mono);font-size:16px;padding:6px 0;border-top:1px solid var(--rule2)}
+  .under{margin-top:24px;display:grid;grid-template-columns:repeat(3,1fr);gap:26px}
+  .under p{font-size:18px;color:var(--mute)}
+  .under b{color:var(--ink);font-weight:600}
+
+  /* 5 demo */
+  .shots{display:grid;grid-template-columns:repeat(4,1fr);gap:20px;margin-top:34px}
+  .shot{background:var(--card);border:1px solid var(--rule);border-radius:4px;padding:22px 22px;display:flex;flex-direction:column}
+  .shot .time{font-family:var(--mono);font-size:14px;color:var(--mute)}
+  .shot h3{margin:8px 0 10px;font-size:22px}
+  .shot p{font-size:18px;margin-bottom:16px}
+  .shot .log{margin-top:auto;font-family:var(--mono);font-size:14.5px;line-height:1.6;background:var(--paper2);padding:12px 14px;border-radius:3px}
+  .cue{margin-top:26px;font-family:var(--mono);font-size:17px;color:var(--mute)}
+
+  .demo-sub{font-family:var(--serif);font-size:38px;color:var(--body);margin-top:18px}
+  .demo-steps{display:grid;grid-template-columns:repeat(3,1fr);gap:24px;margin-top:56px}
+  .demo-steps div{border-top:2px solid var(--ink);padding-top:16px;font-size:24px;line-height:1.35}
+  .demo-steps .mono{display:block;font-size:15px;color:var(--mute);letter-spacing:.1em;margin-bottom:8px}
+  /* 6 AI */
+  table{border-collapse:collapse;width:100%}
+  th{font-family:var(--mono);font-size:14px;letter-spacing:.1em;text-transform:uppercase;color:var(--mute);text-align:left;padding:0 18px 10px 0;border-bottom:1px solid var(--ink)}
+  td{font-size:19px;padding:12px 18px 12px 0;border-bottom:1px solid var(--rule);vertical-align:top;line-height:1.35}
+  td.m{font-family:var(--mono);font-size:16px}
+  .safe{display:grid;grid-template-columns:repeat(4,1fr);margin-top:26px;border:1.5px solid var(--ink);border-radius:4px;overflow:hidden}
+  .safe div{padding:16px 18px;font-size:18px;line-height:1.35;border-left:1px solid var(--ink)}
+  .safe div:first-child{border-left:0}
+  .safe b{display:block;font-family:var(--mono);font-size:13px;letter-spacing:.12em;text-transform:uppercase;color:var(--mute);font-weight:500;margin-bottom:6px}
+
+  /* 7 impact */
+  .stats{display:grid;grid-template-columns:repeat(4,1fr);border-top:1px solid var(--ink)}
+  .stat{padding:22px 24px 0 0}
+  .stat .v{font-family:var(--serif);font-size:62px;line-height:1;letter-spacing:-.02em}
+  .stat .d{font-size:18px;color:var(--mute);margin-top:10px;line-height:1.35}
+  .two{display:grid;grid-template-columns:1fr 1fr;gap:56px;margin-top:40px}
+  .two ul{margin-top:10px}
+  .two li{list-style:none;font-size:21px;padding:9px 0;border-top:1px solid var(--rule)}
+  .two li .mono{font-size:16px;color:var(--mute);margin-right:10px}
+
+  /* 8 business */
+  .tiers{display:grid;grid-template-columns:repeat(3,1fr);gap:22px}
+  .tier{background:var(--card);border:1px solid var(--rule);border-radius:4px;padding:22px 24px}
+  .tier .who{font-family:var(--mono);font-size:14px;letter-spacing:.1em;text-transform:uppercase;color:var(--mute)}
+  .tier h3{margin:8px 0 8px;font-size:24px}
+  .tier p{font-size:18px}
+  .tier .pay{margin-top:10px;font-family:var(--mono);font-size:15px;color:var(--green)}
+  .path{margin-top:22px;display:flex;align-items:center;gap:14px;font-size:19px;color:var(--body)}
+  .path span.s{background:var(--paper2);padding:8px 14px;border-radius:3px}
+  .path span.a{color:var(--mute)}
+  .scale{display:grid;grid-template-columns:repeat(3,1fr);gap:26px;margin-top:24px;border-top:1px solid var(--ink);padding-top:16px}
+  .scale h3{font-size:16px;font-family:var(--mono);font-weight:500;letter-spacing:.12em;text-transform:uppercase;color:var(--mute);margin-bottom:6px}
+  .scale p{font-size:18px}
+
+  /* 9 close */
+  .close h1{font-size:96px;max-width:1250px}
+  .nexts{display:grid;grid-template-columns:repeat(4,1fr);gap:22px;margin-top:46px}
+  .nexts div{border-top:2px solid var(--ink);padding-top:14px;font-size:21px;line-height:1.35}
+  .nexts .mono{display:block;font-size:14px;color:var(--mute);letter-spacing:.1em;margin-bottom:6px}
+
+  /* chrome */
+  #progress{display:none !important;position:fixed;left:0;right:0;bottom:0;height:4px;display:flex;gap:2px;z-index:5}
+  #progress i{flex:var(--w);background:#3a3833}
+  #progress i.done{background:#8b867b}
+  #progress i.cur{background:#F3EFE6}
+  #notes{position:fixed;left:0;right:0;bottom:4px;max-height:42vh;overflow:auto;background:rgba(20,20,20,.94);color:#eee;font:17px/1.55 var(--sans);padding:16px 22px;display:none;z-index:6}
+  #notes .h{font-family:var(--mono);font-size:13px;color:#aaa;margin-bottom:6px;letter-spacing:.08em}
+  body.shownotes #notes{display:block}
+  #hint{position:fixed;top:10px;right:14px;font:12px var(--mono);color:#777;z-index:6}
+  body.clean #hint{display:none}
+  .notes{display:none}
+</style>
+</head>
+<body>
+<div id="hint">← → navigate · N script · F fullscreen · H hide this</div>
+<div id="viewport"><div id="stage">
+
+<!-- 1 · TITLE · 0:00–0:06 -->
+<section class="slide" data-sec="6">
+  <div class="kicker"><b>Lone Warriors</b> · International AI Builders Congress · Idea to Unicorn</div>
+  <div class="title-wrap">
+    <h1>AgentIAM</h1>
+    <div class="line">The credit limit and the chain of custody<br>for AI agents.</div>
+  </div>
+  <div class="receipt">
+    <div class="row"><span>TASK</span><span>Procure packaging</span></div>
+    <div class="row"><span>BUDGET</span><span>৳500,000</span></div>
+    <div class="hr"></div>
+    <div class="row"><span>doc-reader · read invoice</span><span class="ok">ALLOW</span></div>
+    <div class="row"><span>doc-reader · pay ৳1,500</span><span class="no">DENY</span></div>
+    <div class="row"><span>bulk-buyer · pay ৳75,000</span><span class="hold">HOLD</span></div>
+    <div class="row"><span>human approves</span><span>৳50,000</span></div>
+    <div class="row"><span>bulk-buyer · pay ৳50,000</span><span class="ok">ALLOW</span></div>
+    <div class="hr"></div>
+    <div class="row"><span>audit chain</span><span class="ok">VERIFIED</span></div>
+  </div>
+  <div class="foot"><span>Built in Bangladesh · open source, Apache-2.0</span><span>01 / 09</span></div>
+  <div class="notes">We're Lone Warriors. This is AgentIAM: the credit limit and the chain of custody for AI agents.</div>
+</section>
+
+<!-- 2 · PROBLEM · 0:06–0:28 -->
+<section class="slide" data-sec="22">
+  <div class="kicker"><b>01 · Problem</b></div>
+  <h2>AI agents now pay invoices and touch customer money, holding one shared master key.</h2>
+  <div class="grid3" style="margin-top:38px">
+    <div class="card"><div class="n">NO NARROWING</div><h3>A sub-agent inherits everything</h3><p>OAuth tokens and API keys can't be cut down by whoever holds them. An invoice reader ends up able to pay.</p></div>
+    <div class="card"><div class="n">NO CEILING</div><h3>No hard limit on spend</h3><p>Rate limits count requests, not taka. Several agents on several servers sharing one budget can overspend it.</p></div>
+    <div class="card"><div class="n">NO CUSTODY</div><h3>No answer to "who approved this?"</h3><p>After an incident the log shows an API key. Not the agent, the delegation chain, the human, or the rule.</p></div>
+  </div>
+  <div class="quote">Hitting first: Bangladesh's banks, MFS providers and fintechs automating payouts, procurement and reconciliation, and every business worldwide that lets an agent spend money.</div>
+  <div class="foot"><span>AgentIAM</span><span>02 / 09</span></div>
+  <div class="notes">AI agents now pay invoices and touch customer money, with one shared key. A sub-agent gets its parent's full access. Nothing caps what a group of agents can spend in taka. And after an incident, nobody can say which agent acted or who approved it. Bangladesh's banks, MFS providers and fintechs are hitting this first.</div>
+</section>
+
+<!-- 3 · SOLUTION + INNOVATION · 0:28–0:55 -->
+<section class="slide" data-sec="27">
+  <div class="kicker"><b>02 · Solution</b> · what is new</div>
+  <h2>One enforcement point in front of every tool. Each agent carries its own, narrower token.</h2>
+  <div class="grid3" style="margin-top:36px">
+    <div class="card"><div class="n">IDENTITY</div><h3>A child can only get less</h3><p>A parent agent creates a narrower token for its sub-agent offline, with no call to a server: fewer permissions, smaller budget.</p><div class="proof">0.11 ms · vs 3.7 ms OAuth exchange</div></div>
+    <div class="card"><div class="n">SPEND</div><h3>One budget, many servers, no overspend</h3><p>The ledger leases each enforcement server a slice of the shared budget, so the limit holds through outages and network splits.</p><div class="proof">৳0 overspent in every failure test</div></div>
+    <div class="card"><div class="n">CUSTODY</div><h3>Every decision explains itself</h3><p>Each allow or deny names the exact rule, agent chain and human approver, in a tamper-evident log.</p><div class="proof">edit / delete / reorder → detected</div></div>
+  </div>
+  <div class="diff"><div class="l">Core idea</div><div class="r">AI writes the rules. AI never makes the decision. A hijacked model still can't spend what its token doesn't allow.</div></div>
+  <div class="foot"><span>AgentIAM</span><span>03 / 09</span></div>
+  <div class="notes">AgentIAM sits in front of every tool, and each agent carries its own cryptographic token. A child can only get less: fewer permissions, a smaller budget, created offline. A shared budget is leased to each server in slices, so the limit holds even when the network fails. Every decision names its rule. The core idea: AI writes the rules, but AI never makes the decision.</div>
+</section>
+
+<!-- 4 · FLOW · 0:55–1:10 -->
+<section class="slide" data-sec="15">
+  <div class="kicker"><b>03 · System flow</b> · input → AI → output</div>
+  <div class="flow">
+    <div class="box">
+      <div class="lab">Input</div>
+      <ul>
+        <li>An agent's tool call<div class="sub">carrying its token and task intent</div></li>
+        <li>A rule in plain English<div class="sub">"Only seniors pay above 1 lakh taka"</div></li>
+        <li>A human approval</li>
+      </ul>
+    </div>
+    <div class="arrow">→</div>
+    <div class="box core">
+      <div class="lab">AI layer + enforcement point</div>
+      <p style="font-size:18px;margin-bottom:10px"><span class="tag a">LLM</span> drafts the policy and its tests. Goes live only after 51 tests pass and a human signs off.</p>
+      <p style="font-size:18px;margin-bottom:4px"><span class="tag g">PEP</span> six checks on every call, ~0.4 ms:</p>
+      <div class="steps">
+        <span>1 signature</span><span>4 Cedar policy</span>
+        <span>2 revocation</span><span>5 intent / drift</span>
+        <span>3 token rules</span><span>6 budget lease</span>
+      </div>
+    </div>
+    <div class="arrow">→</div>
+    <div class="box">
+      <div class="lab">Output</div>
+      <ul>
+        <li><span class="tag g">ALLOW</span> forwarded to the tool</li>
+        <li><span class="tag r">DENY</span> with the exact rule named</li>
+        <li><span class="tag a">HOLD</span> to a human, who can only grant less</li>
+        <li>A hash-chained audit record</li>
+      </ul>
+    </div>
+  </div>
+  <div class="under">
+    <p><b>Fails closed.</b> If a check can't run, the call is denied.</p>
+    <p><b>Works with any agent</b> that speaks HTTP or MCP <span class="mono" style="font-size:16px">tools/call</span>.</p>
+    <p><b>Taka-native.</b> Ledger in BDT; rules can say ৳, Tk, lakh, crore.</p>
+  </div>
+  <div class="foot"><span>AgentIAM</span><span>04 / 09</span></div>
+  <div class="notes">The flow. A tool call comes in. Six checks run in about 0.4 milliseconds: signature, revocation, token rules, policy, intent and budget. Out comes allow, deny with the reason, or hold for a human, all written to the audit chain.</div>
+</section>
+
+<!-- 5 · DEMO · 1:10–1:50 -->
+<section class="slide demo" data-sec="40">
+  <div class="kicker"><b>04 · Live demo</b></div>
+  <div>
+    <h1 style="font-size:120px">Live demo</h1>
+    <p class="demo-sub">One procurement task · 14 agents · ৳5 lakh budget</p>
+    <div class="demo-steps">
+      <div><span class="mono">1</span>Agents spawn, each with less authority than its parent</div>
+      <div><span class="mono">2</span>The doc reader tries to pay, and is refused</div>
+      <div><span class="mono">3</span>Over the limit, so a human decides</div>
+    </div>
+  </div>
+  <div class="foot"><span>AgentIAM</span><span>05 / 09</span></div>
+  <div class="notes">This is the running system: one procurement task, a five lakh taka budget. Watch the tree. Each agent appears as it starts working, and every child holds less authority than its parent. Fourteen agents, three levels deep. Now the decisions page. The doc reader tried to make a payment. Its token has no payment permission, so it was denied on the spot, with the reason written down. A prompt injection would get the same result. Finally, the escalation page. The bulk buyer asked for seventy-five thousand taka, over its limit, so a human decides. I approve fifty thousand, and the agent pays exactly fifty thousand.</div>
+</section>
+
+<!-- 6 · AI APPROACH + RESPONSIBLE AI · 1:50–2:15 -->
+<section class="slide" data-sec="25">
+  <div class="kicker"><b>05 · AI approach</b> · and the safeguards around it</div>
+  <table>
+    <tr><th style="width:22%">Job</th><th style="width:28%">Model, and why this one</th><th>How it is constrained · what we measured</th></tr>
+    <tr><td>English → Cedar policy</td><td class="m">Gemini Flash-Lite, or Llama 3.3 70B on Groq: accurate, fast, cheap</td><td>Fixed schema, JSON output, temperature 0. <b>27/30</b> on our own benchmark, median 2.6 s.</td></tr>
+    <tr><td>Same job, data stays in-house</td><td class="m">Qwen 2.5 7B, local on Ollama</td><td>For banks that can't send text out. <b>13/30</b>, and we publish it. Known rules fall back to templates.</td></tr>
+    <tr><td>Goal-drift signal</td><td class="m">nomic-embed-text, local</td><td>Flags a tool call that strays from the task's stated intent. Advisory only.</td></tr>
+    <tr><td>The access decision</td><td class="m">No model, on purpose</td><td>Signed tokens, Datalog, Cedar and the ledger: reproducible and explainable. That's also why there's no RAG.</td></tr>
+  </table>
+  <div class="safe">
+    <div><b>Human in the loop</b>Every AI-drafted policy needs 51 passing tests and an approver</div>
+    <div><b>Explainable</b>Every deny names its rule. Policy changes are shown as a diff first</div>
+    <div><b>Bias</b>Rules target roles, never named people. No personal data used to decide</div>
+    <div><b>Privacy</b>Self-hostable. Arguments stored as hashes. Logs scanned for leaks</div>
+  </div>
+  <div class="foot"><span>AgentIAM</span><span>06 / 09</span></div>
+  <div class="notes">On AI. Gemini or Llama turn English into policy, held to a fixed schema and JSON output: 27 of 30 on our benchmark. Banks that can't send data out run Qwen locally. It scores 13, and we publish that. Every draft needs 51 passing tests and a human approver. And the decision itself uses no model, so it's always explainable.</div>
+</section>
+
+<!-- 7 · IMPACT · 2:15–2:32 -->
+<section class="slide" data-sec="17">
+  <div class="kicker"><b>06 · Impact</b> · measured today, committed for a pilot</div>
+  <div class="stats">
+    <div class="stat"><div class="v">৳0</div><div class="d">overspent in every failure test: database down 30 s, crashed server, network split, rolling restart</div></div>
+    <div class="stat"><div class="v">0.4 ms</div><div class="d">per decision, in process. The LLM call it guards takes ~1,180 ms</div></div>
+    <div class="stat"><div class="v">21×</div><div class="d">fewer database round trips than locking per call (42 vs 900)</div></div>
+    <div class="stat"><div class="v">~3,600</div><div class="d">automated tests · 22 red-team attacks · full stack up in 20 s</div></div>
+  </div>
+  <div class="two">
+    <div>
+      <h3>Who benefits</h3>
+      <ul>
+        <li><span class="mono">01</span>Banks, MFS and fintechs: agents on payouts without unlimited liability</li>
+        <li><span class="mono">02</span>Auditors and regulators: every payment traceable to a person</li>
+        <li><span class="mono">03</span>Developers: per-tool permissions for MCP agents</li>
+      </ul>
+    </div>
+    <div>
+      <h3>Pilot KPIs</h3>
+      <ul>
+        <li><span class="mono">K1</span>Agent spend above mandate: ৳0</li>
+        <li><span class="mono">K2</span>Revoke an agent and all its sub-agents: under 2 s</li>
+        <li><span class="mono">K3</span>Payments traced to a human approver: 100%</li>
+      </ul>
+    </div>
+  </div>
+  <div class="foot"><span>AgentIAM</span><span>07 / 09</span></div>
+  <div class="notes">Measured today: zero taka overspent across every failure test, decisions in 0.4 milliseconds, and 21 times fewer database round trips than locking. For a pilot we commit to three numbers: zero spend above mandate, revocation in under two seconds, and every payment traced to a person.</div>
+</section>
+
+<!-- 8 · BUSINESS + SCALE + GLOBAL · 2:32–2:52 -->
+<section class="slide" data-sec="20">
+  <div class="kicker"><b>07 · Business &amp; scale</b></div>
+  <h2 style="font-size:46px;margin-bottom:30px">Free to adopt. Paid to run in production.</h2>
+  <div class="tiers">
+    <div class="tier"><div class="who">Developers</div><h3>Open source core</h3><p>Free, Apache-2.0, self-hosted. How teams find and adopt it.</p><div class="pay">→ adoption</div></div>
+    <div class="tier"><div class="who">Startups · fintechs</div><h3>AgentIAM Cloud</h3><p>We run the ledger, console and audit. Enforcement stays in the customer's network.</p><div class="pay">→ subscription per protected agent</div></div>
+    <div class="tier"><div class="who">Banks · MFS</div><h3>Enterprise</h3><p>On-premise, support SLA, and audit evidence packs for compliance and regulators.</p><div class="pay">→ annual licence</div></div>
+  </div>
+  <div class="path"><span class="s">Bangladesh: fintech, MFS, banks</span><span class="a">→</span><span class="s">Indonesia · Vietnam · Malaysia</span><span class="a">→</span><span class="s">Global, through the MCP ecosystem</span></div>
+  <div class="scale">
+    <div><h3>Scales out</h3><p>Add enforcement servers and they share one budget. Docker and Kubernetes manifests ready. Release pipeline signs images and ships an SBOM.</p></div>
+    <div><h3>Open standards</h3><p>Cedar, MCP, OpenTelemetry, OIDC, CycloneDX, Sigstore. Nothing to localize except currency.</p></div>
+    <div><h3>Next for validation</h3><p>A first pilot LOI with a Bangladeshi fintech or MFS. Open repo for NRB engineers and advisors to join.</p></div>
+  </div>
+  <div class="foot"><span>AgentIAM</span><span>08 / 09</span></div>
+  <div class="notes">The core is open source; that's how developers adopt it. Revenue comes from a hosted cloud priced per protected agent, and enterprise licences for banks. It scales out on open standards. We start with Bangladeshi fintechs, then Southeast Asia, with the repo open for NRB engineers to build with us.</div>
+</section>
+
+<!-- 9 · CLOSE · 2:52–3:00 -->
+<section class="slide close" data-sec="8">
+  <div class="kicker"><b>08 · Next</b></div>
+  <h1>Give your agents a credit limit.</h1>
+  <div class="nexts">
+    <div><span class="mono">NEXT</span>Full MCP gateway: Claude Desktop, Cursor and standard SDKs connect unchanged</div>
+    <div><span class="mono">NEXT</span>A hijacked enforcement server loses at most one budget slice</div>
+    <div><span class="mono">NEXT</span>Policy rules written in Bangla</div>
+    <div><span class="mono">NEXT</span>First pilot with a Bangladeshi fintech or MFS</div>
+  </div>
+  <div class="foot"><span>AgentIAM · Lone Warriors · Built in Bangladesh</span><span>09 / 09</span></div>
+  <div class="notes">Next: a full MCP gateway, rules written in Bangla, and our first pilot. AgentIAM. Give your agents a credit limit.</div>
+</section>
+
+</div></div>
+<div id="progress"></div>
+<div id="notes"><div class="h" id="nh"></div><div id="nt"></div></div>
+<script>
+(function(){
+  const stage=document.getElementById('stage');
+  const slides=[...document.querySelectorAll('.slide')];
+  const prog=document.getElementById('progress');
+  let i=0;
+  function fit(){const s=Math.min(innerWidth/1600,innerHeight/900);stage.style.transform='scale('+s+')';}
+  slides.forEach(s=>{const b=document.createElement('i');b.style.setProperty('--w',s.dataset.sec);prog.appendChild(b);});
+  function fmt(t){return Math.floor(t/60)+':'+String(t%60).padStart(2,'0');}
+  function show(n){
+    i=Math.max(0,Math.min(slides.length-1,n));
+    slides.forEach((s,k)=>s.classList.toggle('on',k===i));
+    [...prog.children].forEach((b,k)=>{b.className=k<i?'done':(k===i?'cur':'');});
+    let start=0;for(let k=0;k<i;k++)start+=+slides[k].dataset.sec;
+    const sec=+slides[i].dataset.sec, txt=slides[i].querySelector('.notes').textContent;
+    document.getElementById('nh').textContent='SLIDE '+(i+1)+' · '+fmt(start)+'–'+fmt(start+sec)+' · '+sec+'s · '+txt.split(/\s+/).length+' words';
+    document.getElementById('nt').textContent=txt;
+    history.replaceState(null,'','#'+(i+1));
+  }
+  addEventListener('resize',fit);
+  addEventListener('keydown',e=>{
+    if(['ArrowRight','PageDown',' ','Enter'].includes(e.key)){e.preventDefault();show(i+1);}
+    else if(['ArrowLeft','PageUp','Backspace'].includes(e.key)){e.preventDefault();show(i-1);}
+    else if(e.key==='Home')show(0);
+    else if(e.key==='End')show(slides.length-1);
+    else if(e.key==='n'||e.key==='N')document.body.classList.toggle('shownotes');
+    else if(e.key==='h'||e.key==='H')document.body.classList.toggle('clean');
+    else if(e.key==='f'||e.key==='F'){document.fullscreenElement?document.exitFullscreen():document.documentElement.requestFullscreen();}
+  });
+  stage.addEventListener('click',()=>show(i+1));
+  fit();show((parseInt(location.hash.slice(1))||1)-1);
+})();
+</script>
+</body>
+</html>

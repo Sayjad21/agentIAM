@@ -1,0 +1,28 @@
+AgentIAM - 3-minute pitch script (~150 words per minute)
+
+[0:00-0:06] Lone Warriors · International AI Builders Congress · Idea to Unicorn
+We're Lone Warriors. This is AgentIAM: the credit limit and the chain of custody for AI agents.
+
+[0:06-0:28] 01 · Problem
+AI agents now pay invoices and touch customer money, with one shared key. A sub-agent gets its parent's full access. Nothing caps what a group of agents can spend in taka. And after an incident, nobody can say which agent acted or who approved it. Bangladesh's banks, MFS providers and fintechs are hitting this first.
+
+[0:28-0:55] 02 · Solution · what is new
+AgentIAM sits in front of every tool, and each agent carries its own cryptographic token. A child can only get less: fewer permissions, a smaller budget, created offline. A shared budget is leased to each server in slices, so the limit holds even when the network fails. Every decision names its rule. The core idea: AI writes the rules, but AI never makes the decision.
+
+[0:55-1:10] 03 · System flow · input → AI → output
+The flow. A tool call comes in. Six checks run in about 0.4 milliseconds: signature, revocation, token rules, policy, intent and budget. Out comes allow, deny with the reason, or hold for a human, all written to the audit chain.
+
+[1:10-1:50] Live demo (screen recording)
+This is the running system: one procurement task, a five lakh taka budget. Watch the tree. Each agent appears as it starts working, and every child holds less authority than its parent. Fourteen agents, three levels deep. Now the decisions page. The doc reader tried to make a payment. Its token has no payment permission, so it was denied on the spot, with the reason written down. A prompt injection would get the same result. Finally, the escalation page. The bulk buyer asked for seventy-five thousand taka, over its limit, so a human decides. I approve fifty thousand, and the agent pays exactly fifty thousand.
+
+[1:50-2:15] 05 · AI approach · and the safeguards around it
+On AI. Gemini or Llama turn English into policy, held to a fixed schema and JSON output: 27 of 30 on our benchmark. Banks that can't send data out run Qwen locally. It scores 13, and we publish that. Every draft needs 51 passing tests and a human approver. And the decision itself uses no model, so it's always explainable.
+
+[2:15-2:32] 06 · Impact · measured today, committed for a pilot
+Measured today: zero taka overspent across every failure test, decisions in 0.4 milliseconds, and 21 times fewer database round trips than locking. For a pilot we commit to three numbers: zero spend above mandate, revocation in under two seconds, and every payment traced to a person.
+
+[2:32-2:52] 07 · Business & scale
+The core is open source; that's how developers adopt it. Revenue comes from a hosted cloud priced per protected agent, and enterprise licences for banks. It scales out on open standards. We start with Bangladeshi fintechs, then Southeast Asia, with the repo open for NRB engineers to build with us.
+
+[2:52-3:00] 08 · Next
+Next: a full MCP gateway, rules written in Bangla, and our first pilot. AgentIAM. Give your agents a credit limit.
