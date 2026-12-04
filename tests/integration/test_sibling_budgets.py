@@ -221,6 +221,40 @@ class TestProportionalSplit:
         assert set(children) == {"agent:a", "agent:b", "agent:c"}
         assert (await read(migrated_engine, children["agent:a"])).total == Decimal("60.0000")
 
+    async def test_a_child_inherits_its_parent_s_share_rule(
+        self, migrated_engine: AsyncEngine
+    ) -> None:
+        """Spec 04 §18.3: an allocation is held to the same share, of its own total."""
+        mandate_id = uuid.uuid4()
+        async with make_session_factory(migrated_engine)() as s, s.begin():
+            await ensure_row(s, mandate_id, now=datetime.now(UTC))
+            parent = BudgetRow(
+                mandate_id=mandate_id,
+                dimension=DIMENSION,
+                total=Decimal("150.0000"),
+                max_fraction=Decimal("0.5000"),
+                share_window=timedelta(minutes=10),
+            )
+            s.add(parent)
+            await s.flush()
+            budget_id = parent.id
+
+        async with make_session_factory(migrated_engine)() as s:
+            children = await split_budget(
+                s,
+                parent_budget_id=budget_id,
+                dimension=DIMENSION,
+                allocations={"agent:a": Decimal("60.0000")},
+            )
+
+        async with make_session_factory(migrated_engine)() as s:
+            row = await s.get(BudgetRow, children["agent:a"])
+            assert row is not None
+            assert (row.max_fraction, row.share_window) == (
+                Decimal("0.5000"),
+                timedelta(minutes=10),
+            )
+
     async def test_the_parent_records_what_it_gave_away(self, migrated_engine: AsyncEngine) -> None:
         """Allocated budget is spoken for; the parent may not lease it out again."""
         _, budget_id = await a_pool(migrated_engine, total=Decimal("150.0000"))

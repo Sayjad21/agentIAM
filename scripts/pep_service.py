@@ -90,6 +90,7 @@ if TYPE_CHECKING:
     from agentiam_pep.policy_cache import PolicyCache
     from agentiam_pep.policy_sync import PolicySync
     from agentiam_pep.pool import LeaseGrant, LeasePoolRegistry
+    from agentiam_pep.taint import TaintTracker
 
 logger = logging.getLogger(__name__)
 
@@ -97,6 +98,8 @@ ENV_PREFIX: Final = "AGENTIAM_PEP_"
 
 #: Lease sizing. Spec 04 §12's defaults; adaptive sizing is T-015 and deferred.
 DEFAULT_LEASE_SIZE: Final = Decimal("5000.0000")
+#: Spec 04 §12: an adaptive lease covers this much observed spend.
+DEFAULT_LEASE_HORIZON_S: Final = 30.0
 DEFAULT_LEASE_TTL_S: Final = 60.0
 #: A *fraction* of the lease, not an absolute amount — `PoolSettings` rejects anything
 #: outside [0, 1). Measured against the real constructor rather than assumed.
@@ -158,6 +161,21 @@ def _optional_positive_float(name: str) -> float | None:
     return value
 
 
+def _optional_decimal(name: str) -> Decimal | None:
+    """`_decimal_env` with no default: unset means "not configured"."""
+    return _decimal_env(name, Decimal(0)) if os.environ.get(name, "").strip() else None
+
+
+def _flag(name: str) -> bool:
+    """Read an on/off setting. Unset is off; anything but a recognised spelling refuses."""
+    raw = os.environ.get(name, "").strip().lower()
+    if raw in ("", "0", "false", "no", "off"):
+        return False
+    if raw in ("1", "true", "yes", "on"):
+        return True
+    raise ValueError(f"{name} must be true or false, got {raw!r}")
+
+
 def _optional_path(name: str) -> Path | None:
     """Read an optional path setting. Unset or empty means the feature is not configured.
 
@@ -206,6 +224,12 @@ class ServiceSettings:
     policy_public_key_hex: str
     routes_path: Path
     lease_size: Decimal = DEFAULT_LEASE_SIZE
+    #: Spec 04 §12's adaptive sizing (BC-03). Off by default: fixed `lease_size` stays the
+    #: deployed behaviour until `docs/benchmarks/lease-sizing.md` says otherwise.
+    lease_adaptive: bool = False
+    lease_min: Decimal | None = None
+    lease_max: Decimal | None = None
+    lease_horizon_s: float = DEFAULT_LEASE_HORIZON_S
     lease_ttl_s: float = DEFAULT_LEASE_TTL_S
     low_water: Decimal = DEFAULT_LOW_WATER
     #: How long an escalation this PEP opens stays actionable. `None` keeps
@@ -259,6 +283,15 @@ class ServiceSettings:
     #: How long a bundle may go unconfirmed before the PEP refuses with
     #: `POLICY_BUNDLE_STALE` (spec 05 §5.3). `AGENTIAM_PEP_POLICY_MAX_STALENESS_S`.
     policy_max_staleness_s: float = 300.0
+    #: Spec 13 §3: the most of one source response buffered for the taint index.
+    #: `AGENTIAM_PEP_TAINT_MAX_BODY_BYTES`, 256 KiB by default.
+    taint_max_body_bytes: int = 256 * 1024
+    #: Spec 13 §7: the backstop pull of every task's shared reads.
+    #: `AGENTIAM_PEP_TAINT_PULL_INTERVAL_S`, 15 s by default.
+    taint_pull_interval_s: float = 15.0
+    #: Spec 13 §7: past this since the last good pull, a sink request escalates with
+    #: `TAINT_UNKNOWN`. `AGENTIAM_PEP_TAINT_MAX_STALENESS_S`, 60 s by default.
+    taint_max_staleness_s: float = 60.0
 
     @classmethod
     def from_env(cls) -> ServiceSettings:
@@ -312,7 +345,19 @@ class ServiceSettings:
             # the lease size rather than to cover the request. Measured: three
             # attempts three seconds apart, all 429, against a 500,000 mandate.
             lease_size=_decimal_env(f"{ENV_PREFIX}LEASE_SIZE", DEFAULT_LEASE_SIZE),
+            lease_adaptive=_flag(f"{ENV_PREFIX}LEASE_ADAPTIVE"),
+            lease_min=_optional_decimal(f"{ENV_PREFIX}LEASE_MIN"),
+            lease_max=_optional_decimal(f"{ENV_PREFIX}LEASE_MAX"),
+            lease_horizon_s=_optional_positive_float(f"{ENV_PREFIX}LEASE_HORIZON_S")
+            or DEFAULT_LEASE_HORIZON_S,
             escalation_ttl_s=_optional_positive_float(f"{ENV_PREFIX}ESCALATION_TTL_S"),
+            taint_max_body_bytes=int(
+                _optional_positive_float(f"{ENV_PREFIX}TAINT_MAX_BODY_BYTES") or 256 * 1024
+            ),
+            taint_pull_interval_s=_optional_positive_float(f"{ENV_PREFIX}TAINT_PULL_INTERVAL_S")
+            or 15.0,
+            taint_max_staleness_s=_optional_positive_float(f"{ENV_PREFIX}TAINT_MAX_STALENESS_S")
+            or 60.0,
         )
 
 
@@ -538,8 +583,8 @@ class SessionLedger:
         from sqlalchemy.exc import NoResultFound
 
         from agentiam_controlplane.db import ledger as ledger_db
-        from agentiam_controlplane.errors import LeaseUnavailableError
-        from agentiam_pep.errors import UnknownMandateError
+        from agentiam_controlplane.errors import LeaseCappedError, LeaseUnavailableError
+        from agentiam_pep.errors import ShareCappedError, UnknownMandateError
         from agentiam_pep.pool import LeaseGrant
 
         try:
@@ -553,6 +598,10 @@ class SessionLedger:
                     ttl=ttl,
                     now=now,
                 )
+        except LeaseCappedError as exc:
+            # Before `LeaseUnavailableError`, its base: the pool is not spent, this login has
+            # drawn its share (BC-03, spec 04 §18.3). `None` would mark the mandate exhausted.
+            raise ShareCappedError(str(exc)) from exc
         except LeaseUnavailableError:
             return None
         except NoResultFound as exc:
@@ -603,6 +652,8 @@ class Service:
     #: it was handed at construction — the caveat reader especially — is otherwise
     #: unobservable, and spec 09 §4's `failing_caveat` was empty for exactly as long.
     pipeline: Pipeline
+    #: Spec 13's taint state: what the gateway tees into and `decide()` reads.
+    taint: TaintTracker
 
 
 def build_service(settings: ServiceSettings) -> Service:
@@ -618,8 +669,10 @@ def build_service(settings: ServiceSettings) -> Service:
 
     from agentiam_controlplane.db.audit_sink import LedgerAuditSink
     from agentiam_controlplane.db.base import make_engine, make_session_factory
+    from agentiam_controlplane.db.custody import register_key
     from agentiam_controlplane.db.escalation_sink import LedgerEscalationSink
     from agentiam_controlplane.db.settlement_sink import LedgerSettlementSink
+    from agentiam_core.custody import RecordSigner
     from agentiam_core.datalog import chain_identity, token_caveats
     from agentiam_core.models import BudgetDimension
     from agentiam_core.tokens import RootKeySet
@@ -634,6 +687,7 @@ def build_service(settings: ServiceSettings) -> Service:
     from agentiam_pep.pool import LeasePoolRegistry, PoolSettings
     from agentiam_pep.revocation import RedisRevocationSet
     from agentiam_pep.settlement import SettlementQueue, SettlementSettings
+    from agentiam_pep.taint import TaintTracker
 
     engine = make_engine(settings.database_url)
     factory = make_session_factory(engine)
@@ -654,11 +708,19 @@ def build_service(settings: ServiceSettings) -> Service:
             lease_size=settings.lease_size,
             low_water=settings.low_water,
             ttl=timedelta(seconds=settings.lease_ttl_s),
+            adaptive=settings.lease_adaptive,
+            min_lease=settings.lease_min,
+            max_lease=settings.lease_max,
+            target_horizon=timedelta(seconds=settings.lease_horizon_s),
         ),
         now=lambda: datetime.now(UTC),
         before_release=settlement.drain,
     )
-    emitter = DecisionEmitter(LedgerAuditSink(factory), EmitterSettings())
+    # BC-06, spec 12 §2: this process's record key. Generated here, held only in memory, and
+    # registered under this PEP's database login in the lifespan, before the first record.
+    # A restart registers a new one; records signed by the old one keep their certificate.
+    signer = RecordSigner.generate()
+    emitter = DecisionEmitter(LedgerAuditSink(factory, signer=signer), EmitterSettings())
 
     # One Redis client and one control-plane client, shared by the two background consumers
     # that keep this PEP current: revocations (spec 07 §5) and policy (spec 05 §5.7.4).
@@ -676,6 +738,14 @@ def build_service(settings: ServiceSettings) -> Service:
         control_plane_client=control_plane_client,
         redis_client=redis_client,
         pull_interval_s=settings.policy_pull_interval_s,
+    )
+    # Spec 13: always on, because it acts only on routes that declare `taint` or `sinks`. Shared
+    # through the same Redis, so a payment decided here sees a read another PEP served.
+    taint = TaintTracker(
+        redis_client=redis_client,
+        max_body_bytes=settings.taint_max_body_bytes,
+        pull_interval_s=settings.taint_pull_interval_s,
+        max_staleness_s=settings.taint_max_staleness_s,
     )
 
     drift_oracle = (
@@ -763,6 +833,7 @@ def build_service(settings: ServiceSettings) -> Service:
         # factory as the audit and settlement sinks; a failed write refuses the request
         # rather than telling the agent a human was asked (pipeline.py, ADR-026).
         escalation_sink=LedgerEscalationSink(factory),
+        taint=taint,
     )
 
     @asynccontextmanager
@@ -774,6 +845,14 @@ def build_service(settings: ServiceSettings) -> Service:
         because a lease retired while it still owes the ledger is ADR-049's second
         double-spend route.
         """
+        # Register the record key before anything can be recorded (spec 12 §3.2). A refusal
+        # — the `pep_id` belongs to another login — stops the boot: a PEP that cannot sign as
+        # itself would write records no verifier accepts.
+        async with factory() as session:
+            key_id = await register_key(
+                session, public_key=signer.public_key, pep_id=settings.pep_id
+            )
+        logger.info("record key %s registered for %s", key_id, settings.pep_id)
         await emitter.start()
         await settlement.start()
         await revocation.start()
@@ -785,6 +864,9 @@ def build_service(settings: ServiceSettings) -> Service:
         # moment it exists; the sweep does nothing until there is something to renew.
         await pools.start()
         await mandate_watch.start()
+        # Loads every task's shared reads before serving; a failed load leaves sink requests
+        # escalating with TAINT_UNKNOWN until a pull succeeds (spec 13 §7).
+        await taint.start()
 
         # Draw the boot mandate's first lease. Without this the pool holds no `_Held` for the
         # dimension, and `LeasePool.covers()` refuses *every* budgeted request with
@@ -843,6 +925,7 @@ def build_service(settings: ServiceSettings) -> Service:
                 warm_up.cancel()
             if drift_oracle is not None:
                 await drift_oracle.embeddings.aclose()
+            await taint.aclose()
             await policy_sync.aclose()
             await revocation.aclose()
             await settlement.aclose()
@@ -867,6 +950,7 @@ def build_service(settings: ServiceSettings) -> Service:
         mandate_watch=mandate_watch,
         principal_for=principal_for,
         pipeline=pipeline,
+        taint=taint,
     )
 
 

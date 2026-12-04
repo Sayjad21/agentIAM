@@ -8,6 +8,7 @@ meaningful (P-18).
 from __future__ import annotations
 
 import uuid
+from decimal import Decimal
 
 from agentiam_core.errors import AgentIAMError, ReasonCode
 
@@ -24,6 +25,22 @@ class LeaseUnavailableError(ControlPlaneError):
     """
 
     reason_code = ReasonCode.LEASE_UNAVAILABLE
+
+
+class LeaseCappedError(LeaseUnavailableError):
+    """`ACQUIRE` refused this login because it has drawn its share — spec 04 §18.3, ADR-087.
+
+    A subclass of `LeaseUnavailableError`, with the same reason code, because the request it
+    came from is answered the same way: retryable, nothing granted. It is distinct for the
+    one caller that must not confuse them, the PEP's pool: an empty pool means the mandate is
+    spent, a capped login means *this PEP* may draw no more for now while others still can.
+    """
+
+    def __init__(self, message: str, *, cap: Decimal, drawn: Decimal) -> None:
+        """`cap` is `max_fraction * total`; `drawn` is what the login has drawn in the window."""
+        super().__init__(message)
+        self.cap = cap
+        self.drawn = drawn
 
 
 class LeaseNotActiveError(ControlPlaneError):
@@ -92,6 +109,7 @@ __all__ = [
     "ControlPlaneError",
     "DuplicateEscalationError",
     "EscalationNotFoundError",
+    "LeaseCappedError",
     "LeaseNotActiveError",
     "LeaseUnavailableError",
 ]

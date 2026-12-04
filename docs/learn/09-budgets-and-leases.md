@@ -183,15 +183,24 @@ gain — the old lease's unspent remainder comes back with the release anyway (A
 in-flight top-up at a time, and a flag prevents the request path and the renewal timer racing
 into two concurrent acquires.
 
-## 6. Design choice: the clamp that is not applied
+## 6. Design choice: cap what a login draws, not what one grant is
 
-Spec 04 §4.1 describes a `max_fraction` clamp bounding how much of a pool one PEP may hold. It
-is **not implemented**, and that is a recorded, measured decision (ADR-015): applied to a fixed
-caller-requested amount, the formula is mathematically incompatible with the ticket's own
-acceptance test.
+Spec 04 §4.1 first described a `max_fraction` clamp on each grant. It was never applied (ADR-015):
+on a fixed caller-requested amount it is incompatible with T-013's own acceptance test. It is
+also the wrong shape for a hijacked PEP. Repeated acquires each take a fraction of what is left,
+and so take everything.
 
-The consequence is stated as a known gap rather than hidden: there is no single-PEP blast-radius
-bound beyond the TTL. It properly belongs to adaptive lease sizing, which is deferred.
+BC-03 put the bound where it holds (ADR-087, spec 04 §18.3). `ledger_acquire` runs as the
+schema owner but knows which PEP login called it, and grants that login at most
+`max_fraction × total` minus what it has *drawn*: its active leases at `granted`, plus the ones
+it closed in the last `share_window` at `settled`. Releasing a lease does not refund the draw,
+so acquire → spend → release → acquire stops at the line too. The default is a quarter of the
+pool per hour, set per mandate. Past it the answer is `capped`: the PEP retries later and does
+not treat the mandate as exhausted.
+
+The PEP's own sizing is separate. Adaptive sizing (spec 04 §12) was built and measured, and
+fixed 5,000 stayed the default: adaptive saved round trips but stranded 2–58× more budget
+(`docs/benchmarks/lease-sizing.md`).
 
 ---
 

@@ -14,12 +14,15 @@
 </div>
 {% else %}
 
+{% if notice %}
+<div class="alert success">{{ notice }}</div>
+{% endif %}
 {% if error %}
 <div class="alert danger">{{ error }}</div>
 {% endif %}
 
-{% if request.session.get('last_call') %}
-<div class="alert success">Last call — {{ request.session.get('last_call') }}</div>
+{% if last_call %}
+<div class="alert success">Last call — {{ last_call }}</div>
 {% endif %}
 
 <div class="split-view">
@@ -92,7 +95,7 @@
 
     <table class="results-table">
         <thead>
-            <tr><th>Agent</th><th>Role</th><th>Depth</th><th>Scopes</th><th>Ceiling</th><th>Drive it</th></tr>
+            <tr><th>Agent</th><th>Role</th><th>Depth</th><th>Scopes</th><th>Effective ceiling</th><th>Drive it</th></tr>
         </thead>
         <tbody>
         {% for agent in task.agents %}
@@ -101,7 +104,23 @@
                 <td>{{ agent.role }}</td>
                 <td>{{ agent.depth }}</td>
                 <td class="mono small">{{ agent.scopes | join(', ') }}</td>
-                <td class="mono">{{ agent.ceiling | bdt if agent.ceiling else '—' }}</td>
+                <td class="authority-cell">
+                    <strong class="mono">{{ agent.effective_ceiling | bdt if agent.effective_ceiling else '—' }}</strong>
+                    {% if agent.chain | length > 1 %}
+                    {# BC-02: who narrowed what. Read back off the token, so it is what the PEP enforces. #}
+                    <div class="authority-chain small" aria-label="authority chain">
+                        {% for hop in agent.chain %}
+                        <span class="hop{% if hop.asked_more %} hop-capped{% endif %}{% if not hop.complete %} hop-incomplete{% endif %}"
+                              title="{% if hop.removed %}removed {{ hop.removed | join(', ') }}{% endif %}">
+                            <span class="mono">{{ hop.ceiling | taka if hop.ceiling else '—' }}</span>
+                            <span class="dim">{{ hop.label }}</span>
+                            {% if hop.asked_more %}<span class="hop-note">asked {{ hop.declared | taka }}, capped by {{ hop.capped_by }}</span>{% endif %}
+                            {% if not hop.complete %}<span class="hop-note">upper bound: a restriction here could not be read</span>{% endif %}
+                        </span>{% if not loop.last %}<span class="dim" aria-hidden="true"> &rarr; </span>{% endif %}
+                        {% endfor %}
+                    </div>
+                    {% endif %}
+                </td>
                 <td class="drive-cell">
                     <form method="post" action="/run/call" class="inline-form">
                         <input type="hidden" name="task_id" value="{{ task.task_id }}">

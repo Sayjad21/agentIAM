@@ -23,7 +23,7 @@ from typing import TYPE_CHECKING, Any
 from sqlalchemy import func, select
 
 from agentiam_controlplane.db.models import AuditChainHeadRow, AuditRecordRow
-from agentiam_core.hashing import chain_hash
+from agentiam_core.hashing import canonical_json, chain_hash, chain_hash_canonical
 
 if TYPE_CHECKING:
     import uuid
@@ -31,6 +31,7 @@ if TYPE_CHECKING:
 
     from sqlalchemy.ext.asyncio import AsyncSession
 
+    from agentiam_core.custody import RecordSigner
     from agentiam_core.models import DecisionRecord
 
 __all__ = ["ChainVerification", "CustodyEntry", "append", "custody", "verify_chain"]
@@ -103,6 +104,7 @@ async def append(
     records: Sequence[DecisionRecord],
     *,
     now: datetime | None = None,
+    signer: RecordSigner | None = None,
 ) -> list[str]:
     """Append a batch of decision records to the chain.
 
@@ -118,6 +120,10 @@ async def append(
         session: A session with no transaction already open — this opens its own.
         records: The batch, in the order they should be chained.
         now: The ledger's clock, for `created_at`. Defaults to the real one.
+        signer: The PEP's record key (spec 12 §3.1). Each body is canonicalized once, and
+            those bytes are both hashed into the chain and signed, so signing adds the
+            Ed25519 signature (~35 µs) and not a second canonicalization (~125 µs). `None`
+            appends unsigned records, which a custody verifier reports as unsigned.
 
     Returns:
         The `record_hash` of each record appended, in order. Skipped duplicates are omitted.
@@ -149,7 +155,8 @@ async def append(
             if record.decision_id in existing:
                 continue
             body = record.model_dump(mode="json")
-            record_hash = chain_hash(last_hash, body)
+            body_bytes = canonical_json(body)
+            record_hash = chain_hash_canonical(last_hash, body_bytes)
             last_seq += 1
             session.add(
                 AuditRecordRow(
@@ -159,6 +166,8 @@ async def append(
                     prev_hash=last_hash,
                     record_hash=record_hash,
                     created_at=stamped,
+                    key_id=signer.key_id if signer is not None else None,
+                    signature=signer.sign_canonical(body_bytes) if signer is not None else None,
                 )
             )
             last_hash = record_hash

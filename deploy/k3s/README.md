@@ -98,6 +98,14 @@ neither an AgentIAM defect, worked around with
   mandate announcements need (the bundle-signing key, Redis and the control-plane URL on the
   PEP), but have not been redeployed to a `kind` cluster since those tickets — verified on the
   compose demo stack only.
+- **Live redeploy since BC-01.** The migrate Job now provisions a Postgres login for the PEP
+  after `alembic upgrade head`, and the PEP connects as that login (`pep_1`) rather than the
+  schema owner (spec 04 §18, ADR-085). `test_k3s_manifests.py` pins the wiring; it has not
+  been run on a cluster. The passwords are demo values in the manifests, like the owner's;
+  a real deployment moves both into a `Secret`. **One login per Deployment, not per pod:**
+  `pep.yaml` runs one replica, and scaling it up makes the replicas one trust unit that can
+  release each other's leases (ADR-085's costs). A second PEP that must be bounded on its
+  own gets its own Deployment and its own login.
 - **TLS / Ingress.** Out of scope for a demo cluster; `kubectl port-forward` or a
   cluster-specific `Ingress`/`Service type: LoadBalancer` is left to the deployer.
 - **Multi-mandate PEP** is no longer a limitation (gap 25, closed by APICTA-02): one `pep`

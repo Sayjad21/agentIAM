@@ -20,7 +20,7 @@ import itsdangerous
 import pytest
 
 from agentiam_controlplane.app import create_app
-from agentiam_controlplane.console.money import DEFAULT_BDT_PER_USD, format_bdt
+from agentiam_controlplane.console.money import DEFAULT_BDT_PER_USD, format_bdt, format_taka
 from agentiam_controlplane.db.base import make_engine, make_session_factory
 from agentiam_controlplane.settings import ControlPlaneSettings
 from agentiam_core.tokens import generate_keypair
@@ -120,6 +120,10 @@ class TestMoney:
 
     def test_the_rate_is_configurable(self) -> None:
         assert format_bdt(Decimal("1000"), bdt_per_usd=Decimal("100")) == "৳1,000 ($10.00)"
+
+    def test_taka_alone_for_a_crowded_line(self) -> None:
+        assert format_taka(Decimal("9000.0000")) == "৳9,000"
+        assert format_taka(Decimal("1234.5")) == "৳1,234.50"
 
     def test_the_default_rate(self) -> None:
         assert DEFAULT_BDT_PER_USD == Decimal("120")

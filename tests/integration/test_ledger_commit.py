@@ -285,8 +285,8 @@ async def test_ledger_commit_rejects_a_reaped_lease_TM21(migrated_engine: AsyncE
             dimension="spend_bdt",
             requested=Decimal("4"),
             pep_id="pep-1",
-            ttl=timedelta(seconds=-10),
-            now=_NOW,
+            ttl=timedelta(seconds=10),
+            now=_NOW - timedelta(seconds=20),
         )
     async with factory() as s:
         assert lease.id in await reap(s, now=_NOW)

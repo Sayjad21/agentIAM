@@ -17,10 +17,10 @@
 param(
     [Parameter(Position = 0)]
     [ValidateSet('help', 'install', 'up', 'down', 'demo-up', 'demo-seed', 'demo-agent', 'demo-mcp', 'demo-conc', 'demo-down', 'demo-reset',
-                 'demo-tamper', 'demo-untamper',
+                 'demo-tamper', 'demo-untamper', 'demo-hijack', 'demo-custody', 'demo-taint',
                  'logs', 'ps',
                  'test', 'test-unit', 'test-integration', 'test-e2e', 'chaos', 'lint', 'fmt',
-                 'typecheck', 'check', 'bench', 'cov', 'security', 'sbom', 'benchmarks', 'bench-compare', 'evidence',
+                 'typecheck', 'check', 'bench', 'cov', 'security', 'sbom', 'benchmarks', 'bench-compare', 'bench-lease-sizing', 'bench-exposure', 'bench-taint', 'evidence',
                  'clean', 'nuke')]
     [string]$Target = 'help'
 )
@@ -72,8 +72,14 @@ switch ($Target) {
             'demo-reset'       = 'Wipe all demo data and bring the stack back up empty'
             'demo-tamper'      = 'Edit one audit record so Verify chain turns red (demo only)'
             'demo-untamper'    = 'Restore the record demo-tamper edited'
+            'demo-hijack'      = 'A hijacked PEP attacks the ledger; Postgres refuses each attempt'
+            'demo-custody'     = "Export a payment's signed custody, verify it offline, change one byte"
+            'demo-taint'       = 'A payee from an untrusted invoice escalates; the approval pins it (BC-07)'
             'benchmarks'       = 'Regenerate docs/benchmarks/performance.md from committed JSON'
             'bench-compare'    = 'AgentIAM vs token exchange and a per-call ledger check (APICTA-08)'
+            'bench-lease-sizing' = 'Fixed vs adaptive lease sizing: refusals, round trips, idle budget held (BC-03)'
+            'bench-exposure'   = 'What a compromised PEP takes under six designs, and what each refuses (BC-05)'
+            'bench-taint'      = 'Which injected payees none, lineage and provenance escalate, and the cost (BC-07)'
             'evidence'         = 'Regenerate docs/evidence/evidence-pack.html (T-055)'
             'clean'            = 'Remove caches and build artifacts'
             'nuke'             = 'Stop infrastructure and delete its volumes (destroys local data)'
@@ -104,6 +110,25 @@ switch ($Target) {
         Invoke-Step @('docker', 'compose', '-f', 'docker-compose.yml', '-f',
                       'docker-compose.demo.yml', 'run', '--rm', '--no-deps', 'seed',
                       'python', 'scripts/demo_tamper.py', '--undo')
+    }
+    'demo-hijack' {
+        # BC-01. Attacks the ledger as the `pep` service's own login; every attempt is
+        # rolled back. Run after demo-seed.
+        Invoke-Step @('docker', 'compose', '-f', 'docker-compose.yml', '-f',
+                      'docker-compose.demo.yml', 'run', '--rm', '--no-deps', 'seed',
+                      'python', 'scripts/demo_hijack.py')
+    }
+    'demo-custody' {
+        # BC-06, spec 12. Exports the newest approved payment's custody, verifies it with the
+        # published audit key alone, then changes one byte. Run after demo-seed. The bundles
+        # and the key land in the host's custody-demo folder, where verify_custody.py runs as is.
+        $out = Join-Path $PSScriptRoot 'custody-demo'
+        New-Item -ItemType Directory -Force -Path $out | Out-Null
+        Invoke-Step @('docker', 'compose', '-f', 'docker-compose.yml', '-f',
+                      'docker-compose.demo.yml', 'run', '--rm', '--no-deps', '-v',
+                      "${out}:/app/custody-demo", '-e',
+                      'AGENTIAM_CONTROL_PLANE_URL=http://controlplane:8000', 'seed',
+                      'python', 'scripts/demo_custody.py', '--out', 'custody-demo')
     }
     'demo-reset' {
         # Append-only audit chain: a rehearsal's decisions, spend and escalations stay until
@@ -206,6 +231,19 @@ switch ($Target) {
                       '--tokens', '/secrets/demo-tokens.json',
                       '--pep-url', 'http://pep:8080')
     }
+    'demo-taint' {
+        # BC-07: a bank-change invoice, the payment that names its account, the escalation that
+        # traces it, and (after an approval in the console) the pinned token paying that payee.
+        $port = if ($env:CONTROLPLANE_PORT) { $env:CONTROLPLANE_PORT } else { '8000' }
+        Invoke-Step @('docker', 'compose', '-f', 'docker-compose.yml', '-f',
+                      'docker-compose.demo.yml', 'run', '--rm', '--no-deps', 'seed',
+                      'python', 'scripts/demo_taint.py',
+                      '--tokens', '/secrets/demo-tokens.json',
+                      '--pep-url', 'http://pep:8080',
+                      '--control-plane-url', 'http://controlplane:8000',
+                      '--console-url', "http://localhost:$port",
+                      '--wait', '300')
+    }
     'demo-conc' {
         # The sibling race, live. Every run is a fresh mandate - one run spends the pool -
         # so: seed a new one, recreate the three PEPs bound to it, then fire.
@@ -224,6 +262,19 @@ switch ($Target) {
         # Measures: needs Docker, and an LLM backend for the third comparison.
         if (-not $env:TESTCONTAINERS_RYUK_DISABLED) { $env:TESTCONTAINERS_RYUK_DISABLED = 'true' }
         Invoke-Step @('uv', 'run', 'python', 'scripts/run_comparative_benchmarks.py')
+    }
+    'bench-lease-sizing' {
+        # Measures: needs Docker.
+        if (-not $env:TESTCONTAINERS_RYUK_DISABLED) { $env:TESTCONTAINERS_RYUK_DISABLED = 'true' }
+        Invoke-Step @('uv', 'run', 'python', 'scripts/run_lease_sizing_benchmark.py')
+    }
+    'bench-exposure' {
+        # A model, deterministic: no Docker (ADR-089).
+        Invoke-Step @('uv', 'run', 'python', 'scripts/run_exposure_benchmark.py')
+    }
+    'bench-taint' {
+        # The PEP's own taint code over the eight injection forms: no Docker (spec 13 §10).
+        Invoke-Step @('uv', 'run', 'python', 'scripts/bench_taint.py')
     }
     'evidence' { Invoke-Step @('uv', 'run', 'python', 'scripts/generate_evidence_pack.py') }
     'clean' {

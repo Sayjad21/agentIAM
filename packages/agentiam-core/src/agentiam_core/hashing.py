@@ -196,3 +196,16 @@ def chain_hash(prev_hash: str | None, record: Any) -> str:  # noqa: ANN401
         The new record's hash, 64 lowercase hex characters.
     """
     return hash_object({"prev": prev_hash, "record": record})
+
+
+def chain_hash_canonical(prev_hash: str | None, record_bytes: bytes) -> str:
+    """`chain_hash` for a record body already canonicalized — the same 64 characters.
+
+    `canonical_json({"prev": p, "record": r})` is `{"prev":` + the canonical `p` + `,"record":`
+    + the canonical `r` + `}`: keys sort `prev` before `record`, and there is no whitespace.
+    So a caller that also needs the body's canonical bytes for something else (a PEP signs
+    them, spec 12 §3.1) canonicalizes once. Canonicalization is ~125 µs of a record's
+    ~135 µs `chain_hash`, so this halves the audit drain's CPU for a signing PEP.
+    `tests/unit/test_hashing.py` checks it against `chain_hash` over generated records.
+    """
+    return sha256_hex(b'{"prev":' + canonical_json(prev_hash) + b',"record":' + record_bytes + b"}")

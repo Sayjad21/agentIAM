@@ -1,8 +1,8 @@
 .DEFAULT_GOAL := help
-.PHONY: help install up down demo-up demo-seed demo-agent demo-mcp demo-conc demo-down demo-reset demo-tamper demo-untamper logs ps test test-unit \
+.PHONY: help install up down demo-up demo-seed demo-agent demo-mcp demo-conc demo-down demo-reset demo-tamper demo-untamper demo-hijack demo-custody demo-taint logs ps test test-unit \
         test-integration \
         test-e2e chaos lint fmt typecheck check bench cov clean nuke security sbom \
-        benchmarks bench-compare evidence
+        benchmarks bench-compare bench-lease-sizing bench-exposure bench-taint evidence
 
 UV ?= uv
 
@@ -54,6 +54,20 @@ demo-tamper: ## Edit one audit record so Verify chain turns red (demo only; undo
 demo-untamper: ## Restore the record demo-tamper edited, so Verify chain is green again
 	docker compose -f docker-compose.yml -f docker-compose.demo.yml run --rm --no-deps seed python scripts/demo_tamper.py --undo
 
+# BC-01. Connects to Postgres as the `pep` service's own login (`pep_1`) and tries what a
+# hijacked PEP would: raise its ceiling, erase spend, release a neighbour's lease, rewrite the
+# audit trail, approve its own escalation. Every attempt runs in a transaction that is rolled
+# back, so it is safe to repeat. Run after demo-seed.
+demo-hijack: ## A hijacked PEP attacks the ledger with its own credentials; Postgres refuses each attempt
+	docker compose -f docker-compose.yml -f docker-compose.demo.yml run --rm --no-deps seed python scripts/demo_hijack.py
+
+# BC-06, spec 12. Exports the custody of the newest approved payment from the control plane,
+# verifies it with the published audit key alone (no database), then changes one byte and
+# shows the signature it breaks. Run after demo-seed, and after approving the held payment.
+demo-custody: ## Export a payment's signed custody, verify it offline, change one byte
+	mkdir -p custody-demo
+	docker compose -f docker-compose.yml -f docker-compose.demo.yml run --rm --no-deps --user "$$(id -u):$$(id -g)" -v "$(CURDIR)/custody-demo:/app/custody-demo" -e AGENTIAM_CONTROL_PLANE_URL=http://controlplane:8000 seed python scripts/demo_custody.py --out custody-demo
+
 # APICTA-05. The live LLM agent reads a benign invoice and a poisoned one through the PEP as
 # agt-doc-reader. `--force-attempt` sends the poisoned payment itself if the model resisted,
 # labelled FORCED on screen, so the refusal is shown either way. Run after demo-seed.
@@ -65,6 +79,12 @@ demo-agent: ## A live LLM agent meets a prompt injection; the PEP refuses what i
 # tokens demo-up's seed wrote, not demo-seed's traffic.
 demo-mcp: ## The refusal ladder over MCP tools/call, checked against what REST decides
 	docker compose -f docker-compose.yml -f docker-compose.demo.yml run --rm --no-deps seed python scripts/demo_mcp.py --tokens /secrets/demo-tokens.json --pep-url http://pep:8080
+
+# BC-07. The reader reads a bank-change invoice, the payer pays the account it names, and the
+# PEP escalates with the read on the record. Waits five minutes for an approval in the console,
+# then shows the pinned token paying that payee and refused for any other. Run after demo-up.
+demo-taint: ## A payee from an untrusted invoice escalates; the approval pins it
+	docker compose -f docker-compose.yml -f docker-compose.demo.yml run --rm --no-deps seed python scripts/demo_taint.py --tokens /secrets/demo-tokens.json --pep-url http://pep:8080 --control-plane-url http://controlplane:8000 --console-url http://localhost:$${CONTROLPLANE_PORT:-8000} --wait 300
 
 demo-down: ## Stop the demo stack, keeping volumes
 	docker compose -f docker-compose.yml -f docker-compose.demo.yml down
@@ -143,6 +163,19 @@ benchmarks: ## Regenerate `docs/benchmarks/performance.md` from the committed JS
 # writes comparative.json + comparative.md. CI only re-renders it (`--check`).
 bench-compare: ## AgentIAM vs token exchange and a per-call ledger check (comparative.md)
 	$(UV) run python scripts/run_comparative_benchmarks.py
+
+# BC-03. Measures fixed against adaptive lease sizing on a real Postgres (needs Docker) and
+# writes lease-sizing.json + lease-sizing.md.
+bench-lease-sizing: ## Fixed vs adaptive lease sizing: refusals, round trips, idle budget held
+	$(UV) run python scripts/run_lease_sizing_benchmark.py
+
+# BC-05. The compromised-PEP experiment: six designs as models over one seeded trace (ADR-089).
+# No Docker. Writes exposure.json, exposure.md and exposure-curve.svg.
+bench-exposure: ## What a compromised PEP takes under six designs, and what each refuses
+	$(UV) run python scripts/run_exposure_benchmark.py
+
+bench-taint: ## Which injected payees none, lineage and provenance escalate, and the cost (BC-07)
+	$(UV) run python scripts/bench_taint.py
 
 evidence: ## Regenerate `docs/evidence/evidence-pack.html` from committed sources (T-055)
 	$(UV) run python scripts/generate_evidence_pack.py

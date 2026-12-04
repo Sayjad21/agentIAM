@@ -174,6 +174,23 @@ a table that has none.
 * **Sessions.** `Mcp-Session-Id` is forwarded like any other header; the PEP keeps no session
   state, and a `tools/call` is decided on its own token, never on a session's history.
 
+### 3.2 Provenance members: `taint` and `sinks` (BC-07)
+
+Two optional members, defined in [`13-taint.md`](13-taint.md) §2:
+
+* **`taint`**: `"untrusted"` or `"trusted"`. An allowed response on the route is indexed
+  for the task (spec 13 §3). Carried on the `Extraction` as `taint`.
+* **`sinks`**: a list of the route's own argument labels that choose who receives money or
+  data. Carried on the `Extraction` and into `RequestContext.taint_sinks`, which the decision's
+  step 6b checks.
+
+**Load-time errors:** a `taint` other than those two; `sinks` that is not a list of non-empty
+strings; a sink label the route's `args` do not map; a sink declared `:number`; and a route that
+declares both, since a route that serves content and spends cannot be ordered (spec 13 §2).
+
+**`mapping_version`** (§8) includes either member for every rule that has it, and is unchanged
+for a table that has neither: a declaration changes what a request may do.
+
 ---
 
 ## 4. The `arg` path vocabulary

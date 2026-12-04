@@ -41,6 +41,7 @@ from starlette.routing import compile_path
 from agentiam_core.errors import ReasonCode
 from agentiam_core.hashing import hash_object
 from agentiam_core.models import DriftMode
+from agentiam_core.taint import Label
 
 if TYPE_CHECKING:
     from collections.abc import Iterable, Sequence
@@ -179,6 +180,11 @@ class RouteRule:
     #: The MCP tool name this rule matches in a `tools/call` body, or None for a REST rule.
     #: The wire name, which the upstream chooses; `tool` stays the policy's resource id.
     mcp_tool: str | None = None
+    #: Spec 13 §2: what this route's responses are, when it is a source. `None` for a route
+    #: whose responses are neither indexed nor trusted.
+    taint: Label | None = None
+    #: Spec 13 §2: the argument labels that choose who receives money or data.
+    sinks: tuple[str, ...] = ()
 
     @property
     def needs_body(self) -> bool:
@@ -204,6 +210,9 @@ class Extraction:
     args: dict[str, ArgValue]
     arg_digest: str
     drift_mode: DriftMode = DriftMode.STRICT
+    #: The matched route's source declaration and sinks (spec 13 §2), copied from the rule.
+    taint: Label | None = None
+    sinks: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -348,6 +357,8 @@ class RouteTable:
                 )
             sources.append((label, source))
 
+        taint, sinks = _taint_declarations(where, raw, dict(sources))
+
         return RouteRule(
             method=method.upper(),
             path=path,
@@ -357,6 +368,8 @@ class RouteTable:
             regex=regex,
             drift_mode=drift_mode,
             mcp_tool=mcp_tool,
+            taint=taint,
+            sinks=sinks,
         )
 
     def is_mcp(self, method: str, path: str) -> bool:
@@ -379,6 +392,38 @@ class RouteTable:
         """
         upper = method.upper()
         return any(rule.needs_body and rule.matches(upper, path) is not None for rule in self.rules)
+
+
+def _taint_declarations(
+    where: str, raw: Mapping[str, Any], sources: Mapping[str, Source]
+) -> tuple[Label | None, tuple[str, ...]]:
+    """A rule's `taint` and `sinks` (spec 13 §2), refused at load if they cannot be honoured."""
+    taint: Label | None = None
+    if "taint" in raw:
+        try:
+            taint = Label(raw["taint"])
+        except ValueError as exc:
+            raise ValueError(f"{where}.taint must be 'untrusted' or 'trusted'") from exc
+    raw_sinks = raw.get("sinks", [])
+    if not isinstance(raw_sinks, list) or not all(isinstance(s, str) and s for s in raw_sinks):
+        raise ValueError(f"{where}.sinks must be a list of argument labels")
+    for label in raw_sinks:
+        if label not in sources:
+            raise ValueError(
+                f"{where}.sinks names {label!r}, which the route's args do not map; a sink the "
+                f"PEP never extracts is one it can never check"
+            )
+        if sources[label].numeric:
+            raise ValueError(
+                f"{where}.sinks names {label!r}, a `:number` argument; a sink chooses who "
+                f"receives, and is matched as text"
+            )
+    if taint is not None and raw_sinks:
+        raise ValueError(
+            f"{where} declares both `taint` and `sinks`: a route that serves content and "
+            f"spends is one spec 13 cannot order"
+        )
+    return taint, tuple(sorted(set(raw_sinks)))
 
 
 def _mapping_version(rules: Sequence[RouteRule], action: str, max_body: int) -> str:
@@ -411,6 +456,12 @@ def _rule_shape(rule: RouteRule) -> dict[str, object]:
     # already carry.
     if rule.mcp_tool is not None:
         shape["mcp_tool"] = rule.mcp_tool
+    # Spec 13's declarations, likewise only when set: they change what a request may do
+    # (a sink escalates), so a table that adds one is a different mapping.
+    if rule.taint is not None:
+        shape["taint"] = rule.taint.value
+    if rule.sinks:
+        shape["sinks"] = list(rule.sinks)
     return shape
 
 
@@ -725,4 +776,6 @@ def extract(
         args=args,
         arg_digest=hash_object(args),
         drift_mode=rule.drift_mode,
+        taint=rule.taint,
+        sinks=rule.sinks,
     )

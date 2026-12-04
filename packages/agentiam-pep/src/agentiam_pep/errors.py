@@ -39,4 +39,21 @@ class UnknownMandateError(PepError):
     reason_code = ReasonCode.MANDATE_UNKNOWN
 
 
-__all__ = ["PepError", "ReservationInsufficientError", "UnknownMandateError"]
+class ShareCappedError(PepError):
+    """The ledger refused this PEP's login: it has drawn its share of the pool — BC-03.
+
+    Raised by a `LedgerClient` whose `ACQUIRE` came back `capped` (spec 04 §18.3). The pool
+    still has budget, so this is neither an empty mandate (`None`, which marks it exhausted)
+    nor an outage (counted in `acquire_failures`): the request is told to retry, and the
+    mandate is not reported spent while other PEPs can still draw from it.
+    """
+
+    reason_code = ReasonCode.LEASE_UNAVAILABLE
+
+
+__all__ = [
+    "PepError",
+    "ReservationInsufficientError",
+    "ShareCappedError",
+    "UnknownMandateError",
+]

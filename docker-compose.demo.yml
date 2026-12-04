@@ -54,7 +54,13 @@ services:
     working_dir: /app/packages/agentiam-controlplane
     environment:
       DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-agentiam}:${POSTGRES_PASSWORD:-agentiam}@postgres:5432/${POSTGRES_DB:-agentiam}
-    command: ["alembic", "upgrade", "head"]
+      # BC-01 (spec 04 §18, ADR-085): one Postgres login per PEP, in the `agentiam_pep` group
+      # migration 0011 creates. A PEP's login can call the ledger's three functions and cannot
+      # write the ledger tables, so a hijacked PEP cannot raise a ceiling, erase spend or
+      # release a neighbour's lease. Demo passwords; set the variables in `.env` to change
+      # them. `seed` reads the same value (`make demo-hijack` attacks as `pep_1`).
+      AGENTIAM_PEP_DB_LOGINS: &pep-db-logins "pep_1=${AGENTIAM_PEP_1_DB_PASSWORD:-pep-1-demo},pep_conc_a=${AGENTIAM_PEP_CONC_A_DB_PASSWORD:-pep-conc-a-demo},pep_conc_b=${AGENTIAM_PEP_CONC_B_DB_PASSWORD:-pep-conc-b-demo},pep_conc_c=${AGENTIAM_PEP_CONC_C_DB_PASSWORD:-pep-conc-c-demo}"
+    command: ["sh", "-c", "alembic upgrade head && python /app/scripts/provision_db_roles.py"]
     depends_on:
       postgres:
         condition: service_healthy
@@ -79,6 +85,9 @@ services:
       AGENTIAM_LLM_BACKEND: ${AGENTIAM_LLM_BACKEND:-}
       GEMINI_API_KEY: ${GEMINI_API_KEY:-}
       GROQ_API_KEY: ${GROQ_API_KEY:-}
+      # `make demo-hijack` (BC-01) runs here and connects as `pep_1`, the `pep` service's own
+      # login, to show what a hijacked PEP's credentials can and cannot do.
+      AGENTIAM_PEP_DB_LOGINS: *pep-db-logins
     command: ["python", "scripts/seed_demo.py", "--out", "/secrets"]
     depends_on:
       bootstrap:
@@ -125,6 +134,14 @@ services:
       AGENTIAM_CONTROLPLANE_BUNDLE_SIGNING_KEY_PATH: /secrets/bundle_signing_key.hex
       AGENTIAM_CONTROLPLANE_POLICY_BUNDLE_PATH: /secrets/policy_bundle.json
       AGENTIAM_CONTROLPLANE_POLICY_BUNDLE_SIG_PATH: /secrets/policy_bundle.sig
+      # BC-06, spec 12: the audit service key, a fourth key. It seals the chain every
+      # SEAL_INTERVAL_S and signs approvals and custody bundles; `audit_public_key.hex` beside
+      # it is what an auditor verifies a bundle with.
+      AGENTIAM_CONTROLPLANE_AUDIT_SIGNING_KEY_PATH: /secrets/audit_signing_key.hex
+      AGENTIAM_CONTROLPLANE_SEAL_INTERVAL_S: "60"
+      # BC-04, spec 11: the exposure graph reads the route table the PEPs load, to tell a
+      # tool that moves money from one that cannot. Without it every scope counts as spending.
+      AGENTIAM_CONTROLPLANE_ROUTES_PATH: /secrets/routes.json
       # The NL->Cedar compiler's backend, forwarded from the host `.env` that `llm.py`'s
       # `load_dotenv()` already reads outside Docker. Without these three the container
       # cannot see the key, `client_from_env()` falls through its whole selection chain to
@@ -190,7 +207,8 @@ services:
       - "${PEP_PORT:-8082}:8080"
     environment:
       AGENTIAM_PEP_UPSTREAM_BASE_URL: http://tools:8081
-      AGENTIAM_PEP_DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-agentiam}:${POSTGRES_PASSWORD:-agentiam}@postgres:5432/${POSTGRES_DB:-agentiam}
+      # Its own login, not the schema owner's (BC-01): `migrate` provisions it.
+      AGENTIAM_PEP_DATABASE_URL: postgresql+asyncpg://pep_1:${AGENTIAM_PEP_1_DB_PASSWORD:-pep-1-demo}@postgres:5432/${POSTGRES_DB:-agentiam}
       AGENTIAM_PEP_REDIS_URL: redis://redis:6379/0
       AGENTIAM_PEP_CONTROL_PLANE_URL: http://controlplane:8000
       # The PEP is scoped to exactly one mandate (ADR-056, STATUS gap 25), and it binds it
@@ -271,7 +289,8 @@ services:
       - demo-secrets:/secrets:ro
     environment: &pep-conc-env
       AGENTIAM_PEP_UPSTREAM_BASE_URL: http://tools:8081
-      AGENTIAM_PEP_DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-agentiam}:${POSTGRES_PASSWORD:-agentiam}@postgres:5432/${POSTGRES_DB:-agentiam}
+      # One login per PEP (BC-01): b and c override this with their own.
+      AGENTIAM_PEP_DATABASE_URL: postgresql+asyncpg://pep_conc_a:${AGENTIAM_PEP_CONC_A_DB_PASSWORD:-pep-conc-a-demo}@postgres:5432/${POSTGRES_DB:-agentiam}
       AGENTIAM_PEP_REDIS_URL: redis://redis:6379/0
       AGENTIAM_PEP_CONTROL_PLANE_URL: http://controlplane:8000
       AGENTIAM_PEP_ID: pep-conc-a
@@ -307,12 +326,14 @@ services:
     <<: *pep-conc
     environment:
       <<: *pep-conc-env
+      AGENTIAM_PEP_DATABASE_URL: postgresql+asyncpg://pep_conc_b:${AGENTIAM_PEP_CONC_B_DB_PASSWORD:-pep-conc-b-demo}@postgres:5432/${POSTGRES_DB:-agentiam}
       AGENTIAM_PEP_ID: pep-conc-b
 
   pep-conc-c:
     <<: *pep-conc
     environment:
       <<: *pep-conc-env
+      AGENTIAM_PEP_DATABASE_URL: postgresql+asyncpg://pep_conc_c:${AGENTIAM_PEP_CONC_C_DB_PASSWORD:-pep-conc-c-demo}@postgres:5432/${POSTGRES_DB:-agentiam}
       AGENTIAM_PEP_ID: pep-conc-c
 
   # Opt-in — see the file header. `docker compose --profile llm up`.

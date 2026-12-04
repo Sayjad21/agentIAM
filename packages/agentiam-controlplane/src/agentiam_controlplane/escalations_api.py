@@ -62,6 +62,7 @@ from agentiam_core.tokens import RootKeySet, mint_root, verify
 if TYPE_CHECKING:
     from collections.abc import Callable
 
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
     from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
     from agentiam_controlplane.settings import ControlPlaneSettings
@@ -84,6 +85,9 @@ def _serialize(escalation: Escalation, *, now: datetime) -> dict[str, object]:
         "state": escalation.state_at(now).value,
         "resolved_by": escalation.resolved_by,
         "resolution_reason": escalation.resolution_reason,
+        # Spec 13 §6: what an approval pins. Shown to the approver; an approval of this
+        # escalation can be used for exactly these values.
+        "pinned_args": dict(escalation.pinned_args),
     }
 
 
@@ -171,6 +175,9 @@ def mint_elevated(grant: ElevationGrant, settings: ControlPlaneSettings) -> str:
         max_depth=max(len(path), settings.elevation_max_depth),
         not_before=grant.not_before,
         expires_at=grant.expires_at,
+        # Spec 13 §6: the payee the approver saw, in the authority block only the root key
+        # signs. A value that cannot be written as a Datalog string refuses the approval.
+        pinned_args=dict(grant.pinned_args),
     )
     token = mint_root(mandate, settings.root_private_key)
     if not path:
@@ -203,8 +210,13 @@ def build_router(
     session_factory: async_sessionmaker[AsyncSession],
     settings: ControlPlaneSettings,
     now: Callable[[], datetime] = lambda: datetime.now(UTC),
+    audit_key: Ed25519PrivateKey | None = None,
 ) -> APIRouter:
-    """Build the four escalation routes, bound to `session_factory` and `settings`."""
+    """Build the four escalation routes, bound to `session_factory` and `settings`.
+
+    With `audit_key`, every approval is attested by the audit service in the transaction that
+    makes it (spec 12 §5).
+    """
     router = APIRouter(prefix="/v1/escalations", tags=["escalations"])
 
     @router.post("", status_code=201)
@@ -265,6 +277,7 @@ def build_router(
                     ),
                     max_amount=body.max_amount,
                     mint=lambda grant: mint_elevated(grant, settings),
+                    audit_key=audit_key,
                 )
             except (
                 EscalationNotFoundError,

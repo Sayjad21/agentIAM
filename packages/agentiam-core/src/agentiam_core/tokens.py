@@ -19,7 +19,7 @@ never called implicitly by mint or verify.
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from typing import Final
 from uuid import UUID
@@ -34,6 +34,7 @@ from biscuit_auth import (
     PrivateKey,
     PublicKey,
     Rule,
+    UnverifiedBiscuit,
 )
 
 from agentiam_core.caveats import datalog_date, quote_string, request_context_datalog
@@ -114,6 +115,10 @@ class VerifiedToken:
     revocation_ids: tuple[str, ...]
     size_b64: int
     size_warning: bool
+    #: The authority block's `pinned_arg` facts (spec 13 §6). An attenuation block's are never
+    #: read: the authorizer's default scope is the authority block, and a holder can append
+    #: any fact it likes to its own token.
+    pinned_args: dict[str, str] = field(default_factory=dict)
 
 
 def _as_uuid(value: object, field: str) -> UUID:
@@ -192,6 +197,12 @@ def mint_root(mandate: Mandate, private_key: PrivateKey) -> str:
         f"check if requested({quote_string(d.value)}, $v), $v <= {mandate.budget.scaled(d)};"
         for d in sorted(BudgetDimension)
     ]
+    # An approval's pins (spec 13 §6). Facts, not checks: `decide()` enforces them at step 4,
+    # because this module never calls `authorize()`, and the taint check reads them as vouching.
+    lines += [
+        f"pinned_arg({quote_string(label)}, {quote_string(value)});"
+        for label, value in sorted(mandate.pinned_args.items())
+    ]
     lines += [
         # not_before is inclusive; expires_at is EXCLUSIVE (EC-T06).
         f"check if time($t), $t >= {datalog_date(mandate.not_before)};",
@@ -205,6 +216,24 @@ def mint_root(mandate: Mandate, private_key: PrivateKey) -> str:
             f"{HARD_SIZE_LIMIT_B64} limit; reduce the scope or budget set"
         )
     return token
+
+
+def root_block_id(token: str) -> str:
+    """The revocation id of `token`'s root block, read **without** verifying the token.
+
+    For a token the caller has just minted and therefore already trusts: the control plane
+    names an elevated token in its approval attestation by this id (spec 12 §5), and the
+    payment that spends it carries the same id as `token_chain_ids[0]`. Never use it to
+    decide anything about a token received from outside; `verify()` is for that.
+
+    Raises:
+        MalformedTokenError: The token cannot be parsed.
+    """
+    try:
+        ids = UnverifiedBiscuit.from_base64(token).revocation_ids
+    except Exception as exc:
+        raise MalformedTokenError(f"token cannot be parsed: {exc}") from exc
+    return str(ids[0])
 
 
 def _parse(token: str, key_set: RootKeySet) -> Biscuit:
@@ -375,6 +404,10 @@ def verify(token: str, key_set: RootKeySet, *, now: datetime) -> VerifiedToken:
         BudgetDimension(str(f.terms[0])): int(f.terms[1])
         for f in authorizer.query(Rule("d($k, $v) <- budget($k, $v)"))
     }
+    pinned_args = {
+        str(f.terms[0]): str(f.terms[1])
+        for f in authorizer.query(Rule("d($k, $v) <- pinned_arg($k, $v)"))
+    }
 
     return VerifiedToken(
         biscuit=biscuit,
@@ -392,6 +425,7 @@ def verify(token: str, key_set: RootKeySet, *, now: datetime) -> VerifiedToken:
         revocation_ids=tuple(str(r) for r in biscuit.revocation_ids),
         size_b64=size,
         size_warning=size > WARN_SIZE_LIMIT_B64,
+        pinned_args=pinned_args,
     )
 
 

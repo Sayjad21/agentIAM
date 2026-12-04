@@ -132,8 +132,32 @@ class TestMigrateJob:
         # resolves against the *working directory*, not the ini file's own location.
         (job,) = _by_kind("Job")
         container = job["spec"]["template"]["spec"]["containers"][0]
-        assert container["command"] == ["alembic", "upgrade", "head"]
+        assert container["command"][:2] == ["sh", "-c"]
+        assert container["command"][2].startswith("alembic upgrade head && ")
         assert container["workingDir"] == "/app/packages/agentiam-controlplane"
+
+    def test_it_provisions_the_pep_login_after_the_schema(self) -> None:
+        """BC-01: the PEP connects as its own login, which only exists once this has run.
+
+        `&&`, so a failed migration never provisions against a half-built schema, and the
+        script by absolute path, because the working directory is alembic's.
+        """
+        from scripts.provision_db_roles import parse_logins
+
+        (job,) = _by_kind("Job")
+        container = job["spec"]["template"]["spec"]["containers"][0]
+        assert container["command"][2].endswith("&& python /app/scripts/provision_db_roles.py")
+        env = {item["name"]: item.get("value", "") for item in container["env"]}
+        provisioned = parse_logins(env["AGENTIAM_PEP_DB_LOGINS"])
+
+        (pep,) = [d for d in _by_kind("Deployment") if d["metadata"]["name"] == "pep"]
+        pep_env = {
+            item["name"]: item.get("value", "")
+            for item in pep["spec"]["template"]["spec"]["containers"][0]["env"]
+        }
+        login = pep_env["AGENTIAM_PEP_DATABASE_URL"].split("://", 1)[1].split(":", 1)[0]
+        assert login != "agentiam"
+        assert login in provisioned
 
     def test_it_never_restarts_in_place(self) -> None:
         (job,) = _by_kind("Job")
@@ -169,6 +193,13 @@ class TestControlplaneDeployment:
         for name in names:
             if name.startswith("AGENTIAM_CONTROLPLANE_"):
                 assert name.startswith(CP_PREFIX), name
+
+    def test_the_exposure_graph_reads_the_peps_route_table(self) -> None:
+        """BC-04, spec 11 §5: the same file the PEP Deployment is pointed at."""
+        (pep,) = [d for d in _by_kind("Deployment") if d["metadata"]["name"] == "pep"]
+        cp_env = {e["name"]: e.get("value") for e in _pep_container(self._deployment())["env"]}
+        pep_env = {e["name"]: e.get("value") for e in _pep_container(pep)["env"]}
+        assert cp_env["AGENTIAM_CONTROLPLANE_ROUTES_PATH"] == pep_env["AGENTIAM_PEP_ROUTES_PATH"]
 
     def test_policy_publication_reads_the_mounted_secret(self) -> None:
         """APICTA-01: without these the control plane answers activation with 503.

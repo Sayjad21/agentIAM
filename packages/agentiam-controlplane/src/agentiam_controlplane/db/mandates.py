@@ -22,6 +22,7 @@ import uuid
 from decimal import Decimal
 from typing import TYPE_CHECKING, Final, Protocol
 
+from sqlalchemy import func
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.exc import IntegrityError
 
@@ -120,10 +121,25 @@ async def create(
     return row
 
 
-async def ensure_row(session: AsyncSession, mandate_id: uuid.UUID, *, now: datetime) -> None:
-    """Make sure `mandate_id` has a row, inside the caller's transaction. Idempotent."""
+async def ensure_row(
+    session: AsyncSession,
+    mandate_id: uuid.UUID,
+    *,
+    now: datetime,
+    task_id: uuid.UUID | None = None,
+) -> None:
+    """Make sure `mandate_id` has a row, inside the caller's transaction. Idempotent.
+
+    `task_id`, when given, is recorded on a row that has none, so the exposure graph (spec 11)
+    can find a task's pool. A task id already recorded is never overwritten.
+    """
+    statement = insert(MandateRow).values(mandate_id=mandate_id, created_at=now, task_id=task_id)
+    if task_id is None:
+        await session.execute(statement.on_conflict_do_nothing(index_elements=["mandate_id"]))
+        return
     await session.execute(
-        insert(MandateRow)
-        .values(mandate_id=mandate_id, created_at=now)
-        .on_conflict_do_nothing(index_elements=["mandate_id"])
+        statement.on_conflict_do_update(
+            index_elements=["mandate_id"],
+            set_={"task_id": func.coalesce(MandateRow.task_id, statement.excluded.task_id)},
+        )
     )

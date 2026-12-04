@@ -11,6 +11,7 @@ from __future__ import annotations
 import uuid
 from datetime import UTC, datetime
 from decimal import Decimal
+from typing import Any, cast
 
 import pytest
 
@@ -341,3 +342,118 @@ class TestTokenHandling:
         assert registry.token_for(task.task_id, "root") == task.root.token
         with pytest.raises(TaskRegistryError):
             registry.token_for(task.task_id, "agt-nobody")
+
+
+class TestEffectiveAuthority:
+    """BC-02, `STATUS.md` gap 42, spec 03 §3.4.
+
+    A child spawned at ৳9,000 under a ৳5,000 parent used to be accepted and listed at ৳9,000,
+    while its token enforced ৳5,000: `attenuate` was given the grant and not the chain, so it
+    compared ৳9,000 with the task's ৳500,000. Now the spawn is refused, and the refusal names
+    the ancestor that set the limit.
+    """
+
+    def _procurement_tree(self, registry: TaskRegistry) -> uuid.UUID:
+        task = registry.create_task(
+            description="Buy packaging stock",
+            budget=Decimal("500000"),
+            scopes=frozenset({"invoice:read", "vendor:read", "payment:initiate"}),
+            principal_id="kc:farhana",
+        )
+        registry.spawn_agent(
+            task_id=task.task_id,
+            parent_id="root",
+            agent_id="procurement",
+            role="worker",
+            scopes=frozenset({"vendor:read", "payment:initiate"}),
+            ceiling=Decimal("75000"),
+        )
+        registry.spawn_agent(
+            task_id=task.task_id,
+            parent_id="procurement",
+            agent_id="agt-payer",
+            role="payer",
+            scopes=frozenset({"payment:initiate"}),
+            ceiling=Decimal("5000"),
+        )
+        return task.task_id
+
+    def test_a_ceiling_above_an_intermediate_ancestor_is_refused_naming_it(
+        self, registry: TaskRegistry
+    ) -> None:
+        task_id = self._procurement_tree(registry)
+        with pytest.raises(TaskRegistryError) as refused:
+            registry.spawn_agent(
+                task_id=task_id,
+                parent_id="agt-payer",
+                agent_id="agt-greedy",
+                role="payer",
+                scopes=frozenset({"payment:initiate"}),
+                ceiling=Decimal("9000"),
+            )
+        message = str(refused.value)
+        assert "৳9,000" in message
+        assert "৳5,000" in message
+        assert "agt-payer" in message
+        assert "agt-greedy" not in registry.get(task_id).agents
+
+    def test_a_scope_an_ancestor_removed_is_refused_naming_that_ancestor(
+        self, registry: TaskRegistry
+    ) -> None:
+        task_id = self._procurement_tree(registry)
+        with pytest.raises(TaskRegistryError) as refused:
+            registry.spawn_agent(
+                task_id=task_id,
+                parent_id="agt-payer",
+                agent_id="agt-reader",
+                role="reader",
+                scopes=frozenset({"invoice:read"}),
+                ceiling=Decimal("0"),
+            )
+        assert "invoice:read" in str(refused.value)
+        assert "procurement" in str(refused.value)
+
+    def test_every_widening_is_named_at_once(self, registry: TaskRegistry) -> None:
+        task_id = self._procurement_tree(registry)
+        with pytest.raises(TaskRegistryError) as refused:
+            registry.spawn_agent(
+                task_id=task_id,
+                parent_id="agt-payer",
+                agent_id="agt-everything",
+                role="worker",
+                scopes=frozenset({"invoice:read", "vendor:read", "payment:initiate"}),
+                ceiling=Decimal("80000"),
+            )
+        message = str(refused.value)
+        for fragment in ("invoice:read", "vendor:read", "৳80,000", "৳5,000"):
+            assert fragment in message
+
+    def test_a_ceiling_equal_to_the_parent_s_is_not_a_widening(
+        self, registry: TaskRegistry
+    ) -> None:
+        task_id = self._procurement_tree(registry)
+        child = registry.spawn_agent(
+            task_id=task_id,
+            parent_id="agt-payer",
+            agent_id="agt-settlement",
+            role="payer",
+            scopes=frozenset({"payment:initiate"}),
+            ceiling=Decimal("5000"),
+        )
+        assert child.ceiling == Decimal("5000")
+
+    def test_the_page_shows_each_agent_s_chain(self, registry: TaskRegistry) -> None:
+        """The demo beat: ৳500,000 (task) → ৳75,000 (procurement) → ৳5,000 (agt-payer)."""
+        task_id = self._procurement_tree(registry)
+        listed = cast("list[dict[str, Any]]", registry.get(task_id).as_dict()["agents"])
+        agents = {a["agent_id"]: a for a in listed}
+        payer = agents["agt-payer"]
+        assert [(hop["label"], Decimal(hop["ceiling"])) for hop in payer["chain"]] == [
+            ("task", Decimal(500000)),
+            ("procurement", Decimal(75000)),
+            ("agt-payer", Decimal(5000)),
+        ]
+        assert Decimal(payer["effective_ceiling"]) == Decimal(5000)
+        assert all(hop["complete"] for hop in payer["chain"])
+        assert all(not hop["asked_more"] for hop in payer["chain"])
+        assert [hop["label"] for hop in agents["root"]["chain"]] == ["task"]

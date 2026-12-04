@@ -234,7 +234,8 @@ async def test_reap_reclaims_a_lease_past_the_skew_margin(migrated_engine: Async
     mandate_id = uuid.uuid4()
     budget_id = await make_budget(migrated_engine, mandate_id=mandate_id, total=Decimal("10"))
     factory = make_session_factory(migrated_engine)
-    # ttl chosen so expires_at is 10s before "now" — well past the 5s skew margin.
+    # expires_at 10s before "now" — well past the 5s skew margin. Acquired 20s earlier with a
+    # 10s TTL: the ledger refuses a TTL outside (0, 1 hour] (spec 04 §18.1 rule 4).
     async with factory() as s:
         lease = await acquire(
             s,
@@ -242,8 +243,8 @@ async def test_reap_reclaims_a_lease_past_the_skew_margin(migrated_engine: Async
             dimension="spend_bdt",
             requested=Decimal("4"),
             pep_id="pep-1",
-            ttl=timedelta(seconds=-10),
-            now=_NOW,
+            ttl=timedelta(seconds=10),
+            now=_NOW - timedelta(seconds=20),
         )
     lease_id = lease.id
 
@@ -269,8 +270,8 @@ async def test_reap_does_not_reclaim_within_the_skew_margin(migrated_engine: Asy
             dimension="spend_bdt",
             requested=Decimal("4"),
             pep_id="pep-1",
-            ttl=timedelta(seconds=-3),
-            now=_NOW,
+            ttl=timedelta(seconds=10),
+            now=_NOW - timedelta(seconds=13),
         )
     lease_id = lease.id
 
@@ -295,8 +296,8 @@ async def test_reap_ignores_already_released_leases(migrated_engine: AsyncEngine
             dimension="spend_bdt",
             requested=Decimal("4"),
             pep_id="pep-1",
-            ttl=timedelta(seconds=-10),
-            now=_NOW,
+            ttl=timedelta(seconds=10),
+            now=_NOW - timedelta(seconds=20),
         )
     lease_id = lease.id
     async with factory() as s:
@@ -323,8 +324,8 @@ async def test_reap_reclaims_only_expired_leases_from_a_mixed_batch(
             dimension="spend_bdt",
             requested=Decimal("3"),
             pep_id="pep-1",
-            ttl=timedelta(seconds=-10),
-            now=_NOW,
+            ttl=timedelta(seconds=10),
+            now=_NOW - timedelta(seconds=20),
         )
     async with factory() as s:
         live_lease = await acquire(

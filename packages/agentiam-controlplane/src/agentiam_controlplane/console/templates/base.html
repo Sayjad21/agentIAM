@@ -47,6 +47,7 @@
             ('/budgets',       'budgets',       'Budgets'),
             ('/policy',        'policy',        'Policy'),
             ('/escalations',   'escalations',   'Escalations'),
+            ('/custody',       'custody',       'Custody'),
         ] %}
         {% for href, key, label in items %}
         <a href="{{ href }}" class="nav-tab{% if active == key %} active{% endif %}"{% if active == key %} aria-current="page"{% endif %}>

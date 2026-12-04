@@ -14,6 +14,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Protocol
 
 if TYPE_CHECKING:
+    from collections.abc import Mapping
     from datetime import datetime, timedelta
     from decimal import Decimal
     from uuid import UUID
@@ -41,12 +42,14 @@ class EscalationSink(Protocol):
         ttl: timedelta,
         mandate_id: UUID | None = None,
         agent_path: tuple[str, ...] | None = None,
+        pinned_args: Mapping[str, str] | None = None,
     ) -> Escalation:
         """Persist a new pending escalation.
 
         `mandate_id` and `agent_path` identify the requesting token's pool and delegation path,
         so the grant can be minted under both and collected only by the agent that asked
-        (APICTA-03).
+        (APICTA-03). `pinned_args` is the request's sink arguments, which the approval pins
+        into the elevated token (spec 13 §6).
 
         Raises:
             Exception: Whatever the underlying store raised. The caller treats this as a

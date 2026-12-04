@@ -10,7 +10,7 @@ import logging
 import pathlib
 import re
 import uuid
-from contextlib import asynccontextmanager
+from contextlib import AsyncExitStack, asynccontextmanager
 from datetime import UTC, datetime
 from decimal import Decimal, InvalidOperation
 from typing import TYPE_CHECKING, Any
@@ -26,23 +26,27 @@ from starlette.middleware.sessions import SessionMiddleware
 from agentiam_controlplane.audit_api import build_router as build_audit_router
 from agentiam_controlplane.auth import build_router as build_auth_router
 from agentiam_controlplane.budgets_api import build_router as build_budgets_router
+from agentiam_controlplane.custody_api import build_router as build_custody_router
 from agentiam_controlplane.db import mandates as mandate_store
 from agentiam_controlplane.db import policy_bundles as bundle_store
 from agentiam_controlplane.db.escalations import list_by_state
 from agentiam_controlplane.decisions_api import build_router as build_decisions_router
 from agentiam_controlplane.demo_auth import build_router as build_demo_auth_router
 from agentiam_controlplane.escalations_api import build_router as build_escalations_router
+from agentiam_controlplane.exposure_api import build_router as build_exposure_router
 from agentiam_controlplane.mandates_api import build_router as build_mandates_router
 from agentiam_controlplane.metrics_api import build_router as build_metrics_router
 from agentiam_controlplane.nl_compiler.compiler import compile_nl_to_policy, statement_digest
 from agentiam_controlplane.policy_api import build_router as build_policy_router
 from agentiam_controlplane.revocations_api import build_router as build_revocations_router
+from agentiam_controlplane.taint_api import build_router as build_taint_router
 from agentiam_controlplane.tasks import DEFAULT_TTL as TASK_TTL
 from agentiam_controlplane.tasks import (
     DEMO_MANDATE_ID,
     GRANTABLE_SCOPES,
     TaskRegistry,
     TaskRegistryError,
+    describe_chain,
 )
 from agentiam_controlplane.tree_api import build_router as build_tree_router
 from agentiam_core.corpus import CORPUS, CORPUS_SOURCE, CORPUS_TOOLS
@@ -56,7 +60,7 @@ from agentiam_core.policy_testing import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import AsyncIterator, Callable
+    from collections.abc import AsyncIterator, Callable, Sequence
     from contextlib import AbstractAsyncContextManager
 
     from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
@@ -65,11 +69,13 @@ if TYPE_CHECKING:
     from agentiam_controlplane.db.policy_bundles import PolicyPublisher
     from agentiam_controlplane.db.revocations import RevocationPublisher
     from agentiam_controlplane.settings import (
+        AuditSigningSettings,
         ControlPlaneSettings,
         DemoLoginSettings,
         OIDCSettings,
         PolicyPublishingSettings,
     )
+    from agentiam_core.exposure import ToolRoute
 
 # Set up paths for templates and static assets
 BASE_DIR = pathlib.Path(__file__).parent / "console"
@@ -188,6 +194,7 @@ def _reaper_interval_s() -> float | None:
 
 
 _BDT_PER_USD_ENV = "AGENTIAM_CONTROLPLANE_BDT_PER_USD"
+_ROUTES_PATH_ENV = "AGENTIAM_CONTROLPLANE_ROUTES_PATH"
 _COMPILE_TIMEOUT_ENV = "AGENTIAM_CONTROLPLANE_COMPILE_TIMEOUT_S"
 
 
@@ -223,6 +230,27 @@ def _bdt_per_usd() -> Decimal:
     if not value.is_finite() or value <= 0:
         raise ValueError(f"{_BDT_PER_USD_ENV} must be a positive number, got {raw!r}")
     return value
+
+
+def _routes() -> tuple[ToolRoute, ...] | None:
+    """The PEPs' route table, for the exposure graph (spec 11 §5). Unset: `None`.
+
+    `None` makes every scope count as spending, which over-states. A path that is set and
+    cannot be read raises: a console that silently over-stated would look like a finding.
+    """
+    import json
+    import os
+
+    from agentiam_core.exposure import routes_from_table
+
+    raw = os.environ.get(_ROUTES_PATH_ENV, "").strip()
+    if not raw:
+        return None
+    try:
+        table = json.loads(pathlib.Path(raw).read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        raise ValueError(f"{_ROUTES_PATH_ENV} could not be read as a route table: {raw!r}") from exc
+    return routes_from_table(table)
 
 
 def _reaper_lifespan(
@@ -281,10 +309,60 @@ def _reaper_lifespan(
     return lifespan
 
 
+def _sealer_lifespan(
+    session_factory: async_sessionmaker[AsyncSession],
+    audit: AuditSigningSettings,
+    now: Callable[[], datetime],
+) -> Callable[[FastAPI], AbstractAsyncContextManager[None]]:
+    """Seal the audit chain on a loop — spec 12 §4.3, BC-06.
+
+    Every `audit.seal_interval_s` the audit service certifies newly registered PEP keys and
+    signs a Merkle checkpoint over the records since the last one. `seal()` does nothing when
+    nothing is new, so a quiet system writes no checkpoints. The interval is also the window
+    in which a database writer could still fabricate records (spec 12 §9 row 2), which is why
+    it is short by default.
+
+    Failures are logged and the loop continues, as the reaper's are.
+    """
+    import asyncio
+    import contextlib
+
+    from agentiam_controlplane.db.custody import seal
+
+    async def _seal_forever() -> None:
+        while True:
+            await asyncio.sleep(audit.seal_interval_s)
+            try:
+                async with session_factory() as session:
+                    checkpoint = await seal(session, audit.signing_key, now=now())
+            except Exception:
+                logger.exception("audit seal failed; retrying in %.1fs", audit.seal_interval_s)
+                continue
+            if checkpoint is not None:
+                logger.info(
+                    "sealed audit checkpoint %d over seq %d-%d",
+                    checkpoint.id,
+                    checkpoint.seq_from,
+                    checkpoint.seq_to,
+                )
+
+    @asynccontextmanager
+    async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
+        task = asyncio.create_task(_seal_forever())
+        try:
+            yield
+        finally:
+            task.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await task
+
+    return lifespan
+
+
 def _startup_lifespan(
     session_factory: async_sessionmaker[AsyncSession],
     publishing: PolicyPublishingSettings | None,
-    reaper: Callable[[FastAPI], AbstractAsyncContextManager[None]] | None,
+    background: Sequence[Callable[[FastAPI], AbstractAsyncContextManager[None]]],
     now: Callable[[], datetime],
 ) -> Callable[[FastAPI], AbstractAsyncContextManager[None]]:
     """Import the deployment's boot bundle, then run the reaper — APICTA-01.
@@ -302,11 +380,10 @@ def _startup_lifespan(
                 imported = await bundle_store.import_initial_from(session, publishing, now=now())
             if imported is not None:
                 logger.info("imported the boot policy bundle as serial %d", imported.serial)
-        if reaper is None:
+        async with AsyncExitStack() as stack:
+            for task in background:
+                await stack.enter_async_context(task(app))
             yield
-        else:
-            async with reaper(app):
-                yield
 
     return lifespan
 
@@ -326,6 +403,8 @@ def create_app(
     policy_publisher: PolicyPublisher | None = None,
     compile_timeout_s: float = 20.0,
     compiler_offline: bool = False,
+    routes: Sequence[ToolRoute] | None = None,
+    audit_signing: AuditSigningSettings | None = None,
 ) -> FastAPI:
     """Create the FastAPI application for the Control Plane.
 
@@ -373,8 +452,12 @@ def create_app(
     approver's activation is signed and stored, and the lifespan imports the boot bundle.
     Without it activation answers 503. `policy_publisher` announces each new serial to PEPs;
     `None` leaves them to their pull.
+
+    `audit_signing` turns on signed custody (spec 12): approvals are attested, `/v1/custody`
+    exports verifiable bundles, and, when its interval is positive, the lifespan seals the
+    chain on that interval. Without it the custody routes answer 503.
     """
-    from agentiam_controlplane.console.money import DEFAULT_BDT_PER_USD, format_bdt
+    from agentiam_controlplane.console.money import DEFAULT_BDT_PER_USD, format_bdt, format_taka
 
     display_rate = bdt_per_usd if bdt_per_usd is not None else DEFAULT_BDT_PER_USD
     # One shared `Jinja2Templates`, so the rate is the last app built's. Deployments build one.
@@ -382,15 +465,24 @@ def create_app(
     templates.env.filters["bdt"] = lambda value: format_bdt(
         Decimal(str(value)), bdt_per_usd=display_rate
     )
+    templates.env.filters["taka"] = lambda value: format_taka(Decimal(str(value)))
 
     reaper = (
         _reaper_lifespan(session_factory, reaper_interval_s, now)
         if session_factory is not None and reaper_interval_s is not None and reaper_interval_s > 0
         else None
     )
+    sealer = (
+        _sealer_lifespan(session_factory, audit_signing, now)
+        if session_factory is not None
+        and audit_signing is not None
+        and audit_signing.seal_interval_s > 0
+        else None
+    )
+    background = [task for task in (reaper, sealer) if task is not None]
     lifespan = (
-        _startup_lifespan(session_factory, policy_publishing, reaper, now)
-        if session_factory is not None and (policy_publishing is not None or reaper is not None)
+        _startup_lifespan(session_factory, policy_publishing, background, now)
+        if session_factory is not None and (policy_publishing is not None or background)
         else None
     )
     app = FastAPI(title="AgentIAM Control Plane", lifespan=lifespan)
@@ -446,6 +538,8 @@ def create_app(
                     # Can an approver's activation reach the PEPs (spec 05 §5.7)?
                     "policy_publishing": session_factory is not None
                     and policy_publishing is not None,
+                    # Signed custody (spec 12): approvals attested, bundles exportable.
+                    "audit_signing": session_factory is not None and audit_signing is not None,
                 },
             }
         )
@@ -458,7 +552,10 @@ def create_app(
         )
         app.include_router(
             build_escalations_router(
-                session_factory=session_factory, settings=escalation_settings, now=now
+                session_factory=session_factory,
+                settings=escalation_settings,
+                now=now,
+                audit_key=audit_signing.signing_key if audit_signing is not None else None,
             )
         )
         app.include_router(
@@ -501,6 +598,10 @@ def create_app(
     )
 
     app.include_router(build_tree_router(session_factory=session_factory, now=now))
+    # BC-04, spec 11: the worst case if a node is hijacked. 503 without a database.
+    app.include_router(
+        build_exposure_router(session_factory=session_factory, routes=routes, now=now)
+    )
     # GET /v1/policy/bundles/{current,serial} — what PEPs fetch (spec 05 §5.7.3).
     if session_factory is not None:
         app.include_router(build_policy_router(session_factory=session_factory))
@@ -514,6 +615,15 @@ def create_app(
 
     # T-048, same shape: 503 without a database rather than a boot failure.
     app.include_router(build_audit_router(session_factory=session_factory))
+
+    # BC-06, spec 12: the signed custody bundle and its graph. 503 without a database or an
+    # audit key.
+    app.include_router(
+        build_custody_router(session_factory=session_factory, audit=audit_signing, now=now)
+    )
+
+    # BC-07, spec 13 §8: where a sink value came from. 503 without a database.
+    app.include_router(build_taint_router(session_factory=session_factory, now=now))
 
     # T-049: Prometheus scrapes this for the Decisions and Budgets Grafana dashboards.
     # Same shape again: 503 without a database rather than a boot failure or a 500 a
@@ -615,6 +725,38 @@ def create_app(
             context={"active": "audit", "has_database": session_factory is not None},
         )
 
+    @app.get("/custody", response_class=HTMLResponse)
+    async def custody_picker(request: Request) -> HTMLResponse:
+        """BC-06: pick a payment to see its signed custody."""
+        return templates.TemplateResponse(
+            request=request,
+            name="custody.html",
+            context={
+                "active": "custody",
+                "decision_id": None,
+                "has_database": session_factory is not None,
+                "has_audit_key": audit_signing is not None,
+            },
+        )
+
+    @app.get("/custody/{decision_id}", response_class=HTMLResponse)
+    async def custody_console(request: Request, decision_id: uuid.UUID) -> HTMLResponse:
+        """BC-06, spec 12 §8: one payment's custody, drawn as a graph, every edge verified.
+
+        The page fetches `/v1/custody/{decision_id}/graph`, which runs the same `verify_bundle`
+        the offline CLI does, so what is green here is what an auditor's laptop says.
+        """
+        return templates.TemplateResponse(
+            request=request,
+            name="custody.html",
+            context={
+                "active": "custody",
+                "decision_id": str(decision_id),
+                "has_database": session_factory is not None,
+                "has_audit_key": audit_signing is not None,
+            },
+        )
+
     @app.get("/escalations", response_class=HTMLResponse)
     async def escalation_queue(
         request: Request, state: str = Query(default="pending")
@@ -651,6 +793,8 @@ def create_app(
                     "requested_amount": str(e.requested_amount),
                     "reason": e.reason,
                     "expires_at": e.expires_at.isoformat(),
+                    # Spec 13 §6: what an approval pins, so the approver sees the payee.
+                    "pinned_args": sorted(e.pinned_args.items()),
                 }
                 for e in found
             ]
@@ -1010,8 +1154,18 @@ def create_app(
     # button fails is worse than a page that says why it is unavailable.
 
     def _run_page(
-        request: Request, *, error: str | None = None, active_task: str = ""
+        request: Request,
+        *,
+        error: str | None = None,
+        notice: str | None = None,
+        last_call: str | None = None,
+        active_task: str = "",
     ) -> HTMLResponse:
+        # The banner for the last call through the PEP: this request's, else the session's.
+        # A console with no database has no session middleware, and `request.session` then
+        # raises — which took the whole page down rather than the banner.
+        if last_call is None and notice is None and "session" in request.scope:
+            last_call = request.session.get("last_call")
         return templates.TemplateResponse(
             request=request,
             name="run.html",
@@ -1021,6 +1175,8 @@ def create_app(
                 "tasks": [t.as_dict() for t in registry.list_tasks()] if registry else [],
                 "scopes": list(GRANTABLE_SCOPES),
                 "error": error,
+                "notice": notice,
+                "last_call": last_call,
                 "active_task": active_task,
                 "pep_url": pep_url,
             },
@@ -1113,7 +1269,7 @@ def create_app(
         if registry is None:
             return _run_page(request, error="Task creation is not configured on this deployment.")
         try:
-            registry.spawn_agent(
+            spawned = registry.spawn_agent(
                 task_id=uuid.UUID(task_id),
                 parent_id=parent_id,
                 agent_id=agent_id,
@@ -1123,7 +1279,18 @@ def create_app(
             )
         except (TaskRegistryError, InvalidOperation, ValueError) as exc:
             return _run_page(request, error=str(exc), active_task=task_id)
-        return _run_page(request, active_task=task_id)
+        # Gap 42: a spawn used to leave the previous call's banner up, with no word that it
+        # had worked. Say so, with the chain the new token actually carries.
+        if "session" in request.scope:
+            request.session.pop("last_call", None)
+        return _run_page(
+            request,
+            notice=(
+                f"Spawned {spawned.agent_id} under {parent_id}. It holds "
+                f"{describe_chain(spawned.chain)}."
+            ),
+            active_task=task_id,
+        )
 
     @app.post("/run/call", response_class=HTMLResponse)
     async def post_run_call(
@@ -1181,8 +1348,10 @@ def create_app(
             # Saying which it was keeps the page honest about what it just proved.
             outcome = f"could not reach the enforcement point: {exc}"
 
-        request.session["last_call"] = f"{agent_id} · {action} → {outcome}"
-        return _run_page(request, active_task=task_id)
+        last_call = f"{agent_id} · {action} → {outcome}"
+        if "session" in request.scope:
+            request.session["last_call"] = last_call
+        return _run_page(request, last_call=last_call, active_task=task_id)
 
     return app
 
@@ -1220,6 +1389,7 @@ def create_app_from_env() -> FastAPI:
 
     from agentiam_controlplane.db.base import make_engine, make_session_factory
     from agentiam_controlplane.settings import (
+        AuditSigningSettings,
         ControlPlaneSettings,
         DemoLoginSettings,
         OIDCSettings,
@@ -1287,11 +1457,14 @@ def create_app_from_env() -> FastAPI:
         bdt_per_usd=_bdt_per_usd(),
         policy_publishing=PolicyPublishingSettings.from_env(),
         policy_publisher=policy_publisher,
+        # BC-06, spec 12: off without a key, which is visible as 503 on /v1/custody.
+        audit_signing=AuditSigningSettings.from_env(),
         compile_timeout_s=_compile_timeout_s(),
         compiler_offline=os.environ.get("AGENTIAM_CONTROLPLANE_COMPILER_OFFLINE", "")
         .strip()
         .lower()
         in {"1", "true", "yes", "on"},
+        routes=_routes(),
     )
 
 

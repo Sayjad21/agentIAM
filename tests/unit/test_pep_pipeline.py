@@ -61,11 +61,12 @@ from agentiam_pep.pool import LeaseGrant, LeasePool, LeasePoolRegistry, PoolSett
 from agentiam_pep.revocation import InMemoryRevocationSet
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator
+    from collections.abc import Iterator, Mapping
 
     from agentiam_core.tokens import VerifiedToken
     from agentiam_pep.escalation_sink import EscalationSink
     from agentiam_pep.settlement import SettlementQueue
+    from agentiam_pep.taint import TaintTracker
 
 NOW = datetime(2026, 8, 15, 12, 0, tzinfo=UTC)
 #: The mandate `a_pipeline`'s pool serves and `a_mandate` mints under by default. They were two
@@ -156,11 +157,13 @@ class FakeEscalationSink:
         ttl: timedelta,
         mandate_id: uuid.UUID | None = None,
         agent_path: tuple[str, ...] | None = None,
+        pinned_args: Mapping[str, str] | None = None,
     ) -> Escalation:
         self.calls.append(
             {
                 "mandate_id": mandate_id,
                 "agent_path": agent_path,
+                "pinned_args": pinned_args,
                 "decision_id": decision_id,
                 "task_id": task_id,
                 "agent_id": agent_id,
@@ -184,6 +187,7 @@ class FakeEscalationSink:
             reason=reason,
             now=now,
             ttl=ttl,
+            pinned_args=pinned_args,
         )
 
 
@@ -265,6 +269,7 @@ async def a_pipeline(
     pools: LeasePoolRegistry | None = None,
     settlement: SettlementQueue | None = None,
     routes: dict[str, object] = ROUTES,
+    taint: TaintTracker | None = None,
 ) -> tuple[Pipeline, CollectingSink, LeasePool]:
     sink = CollectingSink()
     pool = LeasePool(
@@ -291,6 +296,7 @@ async def a_pipeline(
         features=features,
         escalation_sink=escalation_sink,
         settlement=settlement,
+        taint=taint,
     )
     return pipeline, sink, pool
 

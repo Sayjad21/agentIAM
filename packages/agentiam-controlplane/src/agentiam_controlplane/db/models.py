@@ -9,7 +9,7 @@ alongside them.
 from __future__ import annotations
 
 import uuid
-from datetime import datetime
+from datetime import datetime, timedelta
 from decimal import Decimal
 from typing import Any
 
@@ -26,7 +26,7 @@ from sqlalchemy import (
     UniqueConstraint,
     text,
 )
-from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.dialects.postgresql import INTERVAL, JSONB
 from sqlalchemy.dialects.postgresql import UUID as PGUUID
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -108,6 +108,9 @@ class BudgetRow(Base):
             "(parent_budget_id IS NULL) = (agent_id IS NULL)",
             name="ck_budgets_split_shape",
         ),
+        # Spec 04 §18.3, migration `0012`: a share is a fraction of the pool, over a real window.
+        CheckConstraint("max_fraction > 0 AND max_fraction <= 1", name="ck_budgets_max_fraction"),
+        CheckConstraint("share_window > interval '0'", name="ck_budgets_share_window"),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(
@@ -126,6 +129,16 @@ class BudgetRow(Base):
     )
     agent_id: Mapped[str | None] = mapped_column(nullable=True)
     version: Mapped[int] = mapped_column(nullable=False, default=0)
+    #: The most one PEP login may draw from this row per `share_window`, as a fraction of
+    #: `total` (spec 04 §12, §18.3; BC-03, ADR-087). Enforced by `ledger_acquire`; a PEP cannot
+    #: write it. The owner and superusers are not capped.
+    max_fraction: Mapped[Decimal] = mapped_column(
+        Numeric(5, 4, asdecimal=True), nullable=False, server_default=text("0.25")
+    )
+    #: The window a login's draw is counted over, on the ledger's clock.
+    share_window: Mapped[timedelta] = mapped_column(
+        INTERVAL(), nullable=False, server_default=text("interval '1 hour'")
+    )
 
     @property
     def available(self) -> Decimal:
@@ -163,6 +176,8 @@ class LeaseRow(Base):
             name="ck_leases_outstanding",
         ),
         CheckConstraint(f"state IN ({_LEASE_STATES_SQL})", name="ck_leases_state"),
+        # Spec 04 §18.3: a login's draw is summed over its own leases on one budget.
+        Index("ix_leases_budget_holder_closed", "budget_id", "holder", "closed_at"),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(
@@ -177,6 +192,13 @@ class LeaseRow(Base):
     granted_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     state: Mapped[str] = mapped_column(nullable=False, default=LeaseState.ACTIVE.value)
+    #: The database login that acquired the lease (spec 04 §18.1 rule 3, migration `0011`).
+    #: Unlike `pep_id`, which the PEP names itself, Postgres authenticated it: only this login
+    #: may release or settle the lease. Written by `ledger_acquire`, never by Python.
+    holder: Mapped[str] = mapped_column(nullable=False, server_default=text("session_user"))
+    #: When the lease left `active`, on the ledger's clock (migration `0012`). Stamped by
+    #: `ledger_retire`; `None` while active, and for leases closed before BC-03.
+    closed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
     @property
     def outstanding(self) -> Decimal:
@@ -281,6 +303,14 @@ class AuditRecordRow(Base):
     prev_hash: Mapped[str | None] = mapped_column(String(64), nullable=True)
     record_hash: Mapped[str] = mapped_column(String(64), nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    #: The PEP's signature over the stored body and the id of the key that made it — spec 12
+    #: §3.1, migration `0014`. NULL on records written before BC-06, and on records from a
+    #: sink with no signer; a verifier reports both as unsigned, never as verified.
+    #:
+    #: `writer` (`DEFAULT session_user`, migration `0014`) is deliberately not mapped: a PEP
+    #: may not insert it, and an unmapped column is one the ORM never names.
+    key_id: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    signature: Mapped[str | None] = mapped_column(String(128), nullable=True)
 
     __table_args__ = (
         CheckConstraint("seq > 0", name="ck_audit_records_seq_positive"),
@@ -338,10 +368,70 @@ class EscalationRow(Base):
     #: The requesting token's mandate and delegation path, recorded by the PEP (APICTA-03).
     mandate_id: Mapped[uuid.UUID | None] = mapped_column(PGUUID(as_uuid=True), nullable=True)
     agent_path: Mapped[list[str] | None] = mapped_column(JSONB, nullable=True)
+    #: The request's sink arguments, label to value (spec 13 §6, migration 0015): what the
+    #: approver sees and what the elevated token is pinned to. NULL when nothing was pinned.
+    pinned_args: Mapped[dict[str, str] | None] = mapped_column(JSONB, nullable=True)
     #: The elevated token and what it grants, written with the approval — a bearer
     #: credential at rest, readable only through the requesting agent's own token
     #: (`docs/threat-model.md` TM-28).
     grant: Mapped[dict[str, Any] | None] = mapped_column(JSONB, nullable=True)
+
+
+class AuditKeyRow(Base):
+    """A PEP's record key, bound to the login that registered it — spec 12 §3.2.
+
+    Written only by `audit_register_key()`, which takes the login from `session_user`; a PEP
+    has no privilege on the table itself. `certificate` is the audit service's signature over
+    the binding, added at the first seal after registration.
+    """
+
+    __tablename__ = "audit_keys"
+
+    key_id: Mapped[str] = mapped_column(String(16), primary_key=True)
+    public_key: Mapped[str] = mapped_column(String(64), nullable=False, unique=True)
+    login: Mapped[str] = mapped_column(nullable=False)
+    pep_id: Mapped[str] = mapped_column(String(128), nullable=False)
+    registered_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    certificate: Mapped[dict[str, Any] | None] = mapped_column(JSONB, nullable=True)
+
+
+class AuditCheckpointRow(Base):
+    """A signed Merkle checkpoint over a range of the chain — spec 12 §4.
+
+    `statement` is exactly what was signed; the other columns repeat its fields so they can
+    be queried. Owner-only: no PEP privilege.
+    """
+
+    __tablename__ = "audit_checkpoints"
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=False)
+    seq_from: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    seq_to: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    count: Mapped[int] = mapped_column(nullable=False)
+    head_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    root: Mapped[str] = mapped_column(String(64), nullable=False)
+    prev: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    signed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    statement: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False)
+    statement_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    signature: Mapped[str] = mapped_column(String(128), nullable=False)
+
+
+class ApprovalAttestationRow(Base):
+    """The audit service's signature over one approval — spec 12 §5.
+
+    A table of its own rather than a column on `escalations`, whose columns a PEP's ORM reads
+    and writes under grants a new column would not be in (migration `0014`).
+    """
+
+    __tablename__ = "approval_attestations"
+
+    escalation_id: Mapped[uuid.UUID] = mapped_column(
+        PGUUID(as_uuid=True), ForeignKey("escalations.id", ondelete="CASCADE"), primary_key=True
+    )
+    statement: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False)
+    signature: Mapped[str] = mapped_column(String(128), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
 
 
 _REVOCATION_SCOPES_SQL = ", ".join(f"'{s}'" for s in ("token", "subtree", "mandate"))

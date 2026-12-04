@@ -301,12 +301,26 @@ class Mandate(BaseModel):
     max_depth: int = Field(ge=1, le=MAX_DELEGATION_DEPTH)
     not_before: datetime
     expires_at: datetime
+    #: Argument label to the one value this token may use for it: set only on an approval's
+    #: elevated token, from the escalated request's sinks (spec 13 §6). Written into the
+    #: authority block, which only the root key signs, so it is the one place a pin can come
+    #: from; `decide()` enforces it and the taint check treats it as vouching.
+    pinned_args: dict[str, str] = Field(default_factory=dict)
 
     @field_validator("intent_hash")
     @classmethod
     def _hex64(cls, value: str) -> str:
         if not _HEX64_RE.match(value):
             raise ValueError("intent_hash must be 64 lowercase hex characters (SHA-256)")
+        return value
+
+    @field_validator("pinned_args")
+    @classmethod
+    def _safe_pins(cls, value: dict[str, str]) -> dict[str, str]:
+        """Both sides become Datalog strings in the authority block."""
+        for label, pinned in value.items():
+            validate_label(label, "a pinned argument's label")
+            validate_label(pinned, f"the value pinned for {label}")
         return value
 
     @field_validator("principal_id")
@@ -547,6 +561,9 @@ class RequestContext(BaseModel):
     task_intent_text: str | None = None
     action_intent_text: str | None = None
     drift_mode: DriftMode = DriftMode.STRICT
+    #: The route's sink labels (spec 13 §2): the arguments that choose who receives money or
+    #: data, checked by the taint step. Empty for every route that declares none.
+    taint_sinks: frozenset[str] = frozenset()
 
     @field_validator("requested", "args", mode="before")
     @classmethod
@@ -617,6 +634,35 @@ class RecordedAuthority(BaseModel):
     max_depth: int | None = None
 
 
+class RecordedFlow(BaseModel):
+    """One tainted sink argument and the read its value came from (spec 13 §5)."""
+
+    model_config = _FROZEN
+
+    arg: str
+    from_decision: str
+    from_agent: str
+    from_tool: str
+
+
+class RecordedTaint(BaseModel):
+    """Where a request's values came from, as a decision record carries it (spec 13 §5).
+
+    Names reads, agents and tools, never a value (NFR-5): the record already has `arg_digest`
+    for what was asked.
+    """
+
+    model_config = _FROZEN
+
+    #: The route's declaration, for a read on a source route: the console draws an agent with
+    #: an `untrusted` read as exposed to outside content. The response has not arrived when the
+    #: record is written, so this is the route's word, not a claim about the body.
+    exposure: Literal["untrusted", "trusted"] | None = None
+    flows: list[RecordedFlow] = Field(default_factory=list)
+    #: Decision ids of untrusted reads in the task that the PEP could not see into.
+    unknown_from: list[str] = Field(default_factory=list)
+
+
 class DecisionRecord(BaseModel):
     """The immutable record of one authorization decision (`PLAN.md` §6.9).
 
@@ -678,6 +724,9 @@ class DecisionRecord(BaseModel):
     #: recomputes hashes over the *stored* body (spec 08 §3), never over a re-serialized
     #: model.
     authority: RecordedAuthority | None = None
+    #: Set on a read from a declared source route, and on a request the taint check escalated
+    #: (spec 13 §5). `None` everywhere else, and on every record written before BC-07.
+    taint: RecordedTaint | None = None
 
     @field_validator("arg_digest")
     @classmethod

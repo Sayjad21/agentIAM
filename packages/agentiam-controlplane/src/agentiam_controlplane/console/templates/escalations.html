@@ -78,6 +78,21 @@
 
                     <div class="approval-reason">{{ e.reason }}</div>
 
+                    {# BC-07, spec 13 §6: the values an approval binds the elevated token to. #}
+                    {% if e.pinned_args %}
+                    <div class="approval-pins">
+                        <span class="label">Approving pins</span>
+                        {% for label, value in e.pinned_args %}
+                        <div class="pin-row"><span class="mono dim">{{ label }}</span>
+                            <strong class="mono">{{ value }}</strong></div>
+                        {% endfor %}
+                        <div class="dim small">The elevated token is good for these values
+                            only; a payment to any other payee is refused
+                            (<span class="mono">PINNED_ARGUMENT_MISMATCH</span>).
+                            <a href="/identity-tree?task_id={{ e.task_id }}">See where it came from</a>.</div>
+                    </div>
+                    {% endif %}
+
                     <div class="approval-grant">
                         <div>
                             <span class="label">Grant scopes — uncheck to narrow</span>

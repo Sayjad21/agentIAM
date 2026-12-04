@@ -31,10 +31,14 @@ Rule 4: money is `Decimal`, never `float`.
 from __future__ import annotations
 
 import uuid
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
 from decimal import Decimal
 from enum import StrEnum
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from collections.abc import Mapping
 
 __all__ = [
     "ApproverNotAuthorized",
@@ -119,6 +123,9 @@ class ElevationGrant:
     #: The requesting agent's delegation path, root-first, so the elevated token names the
     #: same principal to the PEP. `None` when it was not recorded.
     agent_path: tuple[str, ...] | None = None
+    #: The escalated request's sink arguments (spec 13 §6): the elevated token may use exactly
+    #: these values, so an approval of one payee is not an approval of any payee.
+    pinned_args: Mapping[str, str] = field(default_factory=dict)
 
 
 @dataclass(frozen=True, slots=True)
@@ -144,6 +151,9 @@ class Escalation:
     #: through the API without them, which mints as T-037 did.
     mandate_id: uuid.UUID | None = None
     agent_path: tuple[str, ...] | None = None
+    #: The request's sink arguments, label to value (spec 13 §6). Shown to the approver and
+    #: carried into the grant; empty for a request on a route with no sinks.
+    pinned_args: Mapping[str, str] = field(default_factory=dict)
 
     def is_expired(self, now: datetime) -> bool:
         """Whether the request's window has closed.
@@ -179,6 +189,7 @@ def request_escalation(
     ttl: timedelta,
     mandate_id: uuid.UUID | None = None,
     agent_path: tuple[str, ...] | None = None,
+    pinned_args: Mapping[str, str] | None = None,
 ) -> Escalation:
     """Open a pending escalation.
 
@@ -206,6 +217,7 @@ def request_escalation(
         expires_at=now + ttl,
         mandate_id=mandate_id,
         agent_path=agent_path,
+        pinned_args=dict(pinned_args or {}),
     )
 
 
@@ -274,6 +286,7 @@ def approve(
         approved_by=approver,
         mandate_id=escalation.mandate_id,
         agent_path=escalation.agent_path,
+        pinned_args=dict(escalation.pinned_args),
     )
     return resolved, grant
 

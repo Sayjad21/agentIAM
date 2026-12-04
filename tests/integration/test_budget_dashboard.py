@@ -19,14 +19,16 @@ from decimal import Decimal
 import pytest
 from httpx import ASGITransport, AsyncClient
 from sqlalchemy import text
+from sqlalchemy.engine import make_url
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from agentiam_controlplane.app import create_app
-from agentiam_controlplane.db.base import make_session_factory
+from agentiam_controlplane.db.base import make_engine, make_session_factory
 from agentiam_controlplane.db.budget_dashboard import Dashboard, build_dashboard
 from agentiam_controlplane.db.ledger import acquire, ledger_commit, release
 from agentiam_controlplane.db.mandates import ensure_row
 from agentiam_controlplane.db.models import BudgetRow
+from agentiam_controlplane.db.roles import provision_pep_login
 
 pytestmark = pytest.mark.integration
 
@@ -304,6 +306,76 @@ class TestInvariantIndicator:
         assert report.violations
         detail = report.violations[0]["detail"]
         assert str(budget_id) in detail or report.violations[0]["budget_id"] == str(budget_id)
+
+
+class TestEachLoginsShare:
+    """BC-03's demo beat: each PEP login's draw against its fixed share (spec 04 §18.3)."""
+
+    async def test_a_pep_login_is_shown_against_its_share_and_the_owner_as_exempt(
+        self, migrated_engine: AsyncEngine, postgres_url: str
+    ) -> None:
+        async with make_session_factory(migrated_engine)() as s:
+            await provision_pep_login(s, name="pep_dash", password="pep-dash-test")  # noqa: S106
+        pep = make_engine(
+            make_url(postgres_url)
+            .set(username="pep_dash", password="pep-dash-test")  # noqa: S106
+            .render_as_string(False)
+        )
+        mandate_id, _ = await seed_pool(migrated_engine, total=Decimal("1000.0000"))
+        try:
+            async with make_session_factory(pep)() as s:
+                lease = await acquire(
+                    s,
+                    mandate_id=mandate_id,
+                    dimension="spend_bdt",
+                    pep_id="pep-dash",
+                    requested=Decimal("1000.0000"),
+                    ttl=TTL,
+                    now=datetime.now(UTC),
+                )
+            async with make_session_factory(migrated_engine)() as s:
+                await acquire(
+                    s,
+                    mandate_id=mandate_id,
+                    dimension="spend_bdt",
+                    pep_id="control-plane",
+                    requested=Decimal("100.0000"),
+                    ttl=TTL,
+                    now=datetime.now(UTC),
+                )
+
+            (gauge,) = (await dashboard_of(migrated_engine)).gauges
+            assert gauge.share == Decimal("250.0000")
+            assert gauge.share_window_seconds == 3600.0
+            by_holder = {login.holder: login for login in gauge.logins}
+            dash = by_holder["pep_dash"]
+            assert (dash.drawn, dash.holding, dash.lease_size) == (
+                Decimal(250),
+                Decimal(250),
+                Decimal(250),
+            )
+            assert dash.pep_ids == ("pep-dash",)
+            assert dash.exempt is False
+            assert dash.as_dict(gauge.share)["drawn_fraction"] == "1.0000"
+            (owner,) = (login for login in gauge.logins if login.holder != "pep_dash")
+            assert owner.exempt is True
+
+            # Spent 100 and released: still drawn this window, no longer held.
+            async with make_session_factory(pep)() as s:
+                await ledger_commit(
+                    s,
+                    lease_id=lease.id,
+                    reservation_id=uuid.uuid4(),
+                    amount=Decimal("100.0000"),
+                    now=datetime.now(UTC),
+                )
+            async with make_session_factory(pep)() as s:
+                await release(s, lease_id=lease.id)
+            (gauge,) = (await dashboard_of(migrated_engine)).gauges
+            dash = next(login for login in gauge.logins if login.holder == "pep_dash")
+            assert (dash.drawn, dash.holding, dash.active_leases) == (Decimal(100), Decimal(0), 0)
+        finally:
+            await pep.dispose()
 
 
 class TestTheEndpoint:

@@ -53,7 +53,12 @@ if TYPE_CHECKING:
 
 #: Refusal codes whose body carries an escalation id worth waiting on (spec 09 §11).
 _ESCALATING: Final = frozenset(
-    {ReasonCode.APPROVAL_REQUIRED.value, ReasonCode.DRIFT_ESCALATION.value}
+    {
+        ReasonCode.APPROVAL_REQUIRED.value,
+        ReasonCode.DRIFT_ESCALATION.value,
+        ReasonCode.TAINTED_ARGUMENT.value,
+        ReasonCode.TAINT_UNKNOWN.value,
+    }
 )
 #: Each status poll waits this much longer than the last, up to this multiple of `poll_s`.
 #: An approver takes tens of seconds; the cap keeps the worst added latency a few polls.

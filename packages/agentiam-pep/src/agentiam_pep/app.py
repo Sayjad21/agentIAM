@@ -231,6 +231,11 @@ def create_app(
                         if pipeline is not None and hasattr(pipeline, "pools")
                         else {}
                     ),
+                    **(
+                        {"taint": taint_tracker.status()}
+                        if (taint_tracker := getattr(pipeline, "taint", None)) is not None
+                        else {}
+                    ),
                     **(dict(readiness()) if readiness is not None else {}),
                 },
             }
@@ -334,14 +339,45 @@ def create_app(
 
             requests_total.labels(method, str(upstream_response.status_code)).inc()
 
+            # Spec 13 §3: an allowed read on a declared source route is copied into the taint
+            # index. Only then; every other response streams exactly as before.
+            tracker = getattr(pipeline, "taint", None) if pipeline is not None else None
+            tee = (
+                tracker.tee(
+                    authorized.observe,
+                    content_encoding=upstream_response.headers.get("content-encoding"),
+                )
+                if tracker is not None and authorized is not None and authorized.observe is not None
+                else None
+            )
+
             async def body() -> AsyncIterator[bytes]:
                 # `aiter_raw`, never `aiter_bytes`: the bytes must reach the client exactly
                 # as the upstream sent them, because `content-encoding` is forwarded with
                 # them.
                 try:
+                    if tee is None:
+                        async for chunk in upstream_response.aiter_raw():
+                            yield chunk
+                        return
+                    # One chunk behind: each is forwarded once the next has arrived, and the
+                    # last is held until the read is indexed and shared, so an agent never
+                    # holds a whole response the PEP has not indexed.
+                    held: bytes | None = None
                     async for chunk in upstream_response.aiter_raw():
-                        yield chunk
+                        tee.feed(chunk)
+                        if held is not None:
+                            yield held
+                        held = chunk
+                    await tee.finish()
+                    if held is not None:
+                        yield held
                 finally:
+                    if tee is not None:
+                        # Ended early (a client gone, an upstream cut off): what was forwarded,
+                        # and the one chunk held back, is indexed. More than the agent read,
+                        # which can only add a match. A no-op after `finish()`.
+                        tee.abandon()
                     await upstream_response.aclose()
 
             if authorized is not None and pipeline is not None:

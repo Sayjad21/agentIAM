@@ -25,24 +25,29 @@ import uuid
 from dataclasses import dataclass, field
 from datetime import timedelta
 from decimal import Decimal
-from typing import TYPE_CHECKING, Final, Protocol
+from typing import TYPE_CHECKING, Final, Literal, Protocol
 
 from agentiam_core.attenuation import effective_bound, grant_caveats
 from agentiam_core.datalog import chain_identity
 from agentiam_core.decision import DriftOracle, decide
 from agentiam_core.errors import ReasonCode, TokenError
+from agentiam_core.exposure import SPEND_ARGUMENT
 from agentiam_core.models import (
     BudgetDimension,
     Outcome,
     RecordedAuthority,
+    RecordedFlow,
+    RecordedTaint,
     RequestContext,
 )
+from agentiam_core.taint import Label, Source
 from agentiam_core.tokens import verify
 from agentiam_pep.drift import AssessingDriftOracle, ScoreNotReady
 from agentiam_pep.emitter import AuditBufferFullError, current_trace_id
 from agentiam_pep.errors import ReservationInsufficientError
 from agentiam_pep.extractor import ExtractionError, extract
 from agentiam_pep.pool import LeasePool, LeasePoolRegistry, PoolStatus
+from agentiam_pep.taint import Observation
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable, Sequence
@@ -53,6 +58,7 @@ if TYPE_CHECKING:
 
     from agentiam_core.bundles import PolicyBundle
     from agentiam_core.models import Caveat, CaveatRef, DecisionRecord
+    from agentiam_core.taint import TaintVerdict
     from agentiam_core.tokens import RootKeySet, VerifiedToken
     from agentiam_pep.drift import FeatureExtractor
     from agentiam_pep.emitter import DecisionEmitter
@@ -61,6 +67,7 @@ if TYPE_CHECKING:
     from agentiam_pep.lease import Reservation
     from agentiam_pep.policy import AgentPrincipal, BoundCedarEngine
     from agentiam_pep.settlement import SettlementQueue
+    from agentiam_pep.taint import TaintTracker
 
 logger = logging.getLogger(__name__)
 
@@ -129,6 +136,9 @@ _STATUS: Final[dict[ReasonCode, int]] = {
     ReasonCode.POLICY_DENIED: 403,
     ReasonCode.APPROVAL_REQUIRED: 403,
     ReasonCode.DRIFT_ESCALATION: 403,
+    ReasonCode.TAINTED_ARGUMENT: 403,
+    ReasonCode.TAINT_UNKNOWN: 403,
+    ReasonCode.PINNED_ARGUMENT_MISMATCH: 403,
     ReasonCode.BUDGET_EXHAUSTED_MANDATE: 429,
     # 403, not 429: no pool means nothing will refill one. A mandate funded later is served
     # once the registry re-asks the ledger (`LeasePoolRegistry.unknown_ttl`).
@@ -222,6 +232,9 @@ class Authorized:
     #: The pool `reservation` was drawn from — the token's mandate's (APICTA-02). Carried so
     #: settlement goes back to the pool the money came from without a second lookup.
     pool: LeasePool | None = field(default=None, repr=False, compare=False)
+    #: Set for a read on a declared source route (spec 13 §3): the gateway tees the response
+    #: into the taint index under this read's decision id, agent and tool.
+    observe: Observation | None = None
 
 
 #: What the registry's answer means to the agent, when it has no pool to hand back.
@@ -238,7 +251,49 @@ _NO_POOL: Final[dict[PoolStatus, tuple[ReasonCode, str]]] = {
         ReasonCode.BUDGET_EXHAUSTED_MANDATE,
         "the budget for mandate {mandate_id} is spent",
     ),
+    PoolStatus.CAPPED: (
+        ReasonCode.LEASE_UNAVAILABLE,
+        "this PEP has drawn its share of mandate {mandate_id} for now; retry later",
+    ),
 }
+
+
+#: A route's declaration as the record spells it (spec 13 §5).
+_EXPOSURE: Final[dict[Label, Literal["untrusted", "trusted"]]] = {
+    Label.UNTRUSTED: "untrusted",
+    Label.TRUSTED: "trusted",
+}
+
+
+def _recorded_taint(
+    extraction: Extraction, outcome: Outcome, verdict: TaintVerdict | None
+) -> RecordedTaint | None:
+    """Spec 13 §5's `DecisionRecord.taint`: the read's exposure and the flows, never a value.
+
+    Exposure is recorded only for an allowed read: a refused read reached no content.
+    """
+    exposure = (
+        _EXPOSURE[extraction.taint]
+        if extraction.taint is not None and outcome is Outcome.ALLOW
+        else None
+    )
+    if exposure is None and verdict is None:
+        return None
+    flows = verdict.flows if verdict is not None else ()
+    unknown = verdict.unknown_from if verdict is not None else ()
+    return RecordedTaint(
+        exposure=exposure,
+        flows=[
+            RecordedFlow(
+                arg=flow.arg,
+                from_decision=flow.source.decision_id,
+                from_agent=flow.source.agent_id,
+                from_tool=flow.source.tool,
+            )
+            for flow in flows
+        ],
+        unknown_from=[read.source.decision_id for read in unknown],
+    )
 
 
 class Pipeline:
@@ -261,6 +316,7 @@ class Pipeline:
         features: FeatureExtractor | None = None,
         escalation_sink: EscalationSink | None = None,
         settlement: SettlementQueue | None = None,
+        taint: TaintTracker | None = None,
     ) -> None:
         """Assemble the five oracles and the two adapters the steps need.
 
@@ -281,6 +337,7 @@ class Pipeline:
         self._features = features
         self._escalation_sink = escalation_sink
         self._settlement = settlement
+        self._taint = taint
 
     @property
     def routes(self) -> RouteTable:
@@ -291,6 +348,11 @@ class Pipeline:
     def pools(self) -> LeasePoolRegistry:
         """The pools this PEP spends from, one per mandate."""
         return self._pools
+
+    @property
+    def taint(self) -> TaintTracker | None:
+        """Where the gateway tees a source route's response (spec 13 §3); `None` when off."""
+        return self._taint
 
     def policy_status(self) -> dict[str, object] | None:
         """The policy cache's state for `/readyz`, when the policy is a cache."""
@@ -433,6 +495,7 @@ class Pipeline:
             policy=policy,
             budget=pool,
             drift=recorder,
+            taint=self._taint,
         )
         if (
             recorder is not None
@@ -455,6 +518,7 @@ class Pipeline:
                 policy=policy,
                 budget=pool,
                 drift=self._drift_oracle,
+                taint=self._taint,
             )
 
         # --- an escalating outcome opens a queue entry before it is recorded --------
@@ -477,6 +541,14 @@ class Pipeline:
                     # A block-source parse, paid only on the escalating path.
                     mandate_id=token.mandate_id,
                     agent_path=chain_identity(token).path,
+                    # Spec 13 §6: what the request names for each sink, so an approval can pin
+                    # exactly that value. Every escalation on a sink route pins, whatever
+                    # caused it: an approval of one payment to one payee is not one to any.
+                    pinned_args={
+                        label: str(context.args[label])
+                        for label in extraction.sinks
+                        if label in context.args
+                    },
                 )
             except Exception as exc:
                 # ADR-026's reasoning, applied here: a system that cannot record *that a
@@ -533,6 +605,7 @@ class Pipeline:
             policy_version=policy_version,
             context_for_features=context,
             caveats=caveats,
+            taint=_recorded_taint(extraction, decision.outcome, decision.taint),
         )
 
         # --- step 10, deliberately before step 8 -----------------------------------
@@ -564,6 +637,15 @@ class Pipeline:
             decision_id=decision_id,
             trace_id=trace_id,
             pool=pool,
+            observe=(
+                Observation(
+                    task_id=token.task_id,
+                    source=Source(str(decision_id), principal.agent_id, extraction.tool),
+                    label=extraction.taint,
+                )
+                if extraction.taint is not None and self._taint is not None
+                else None
+            ),
         )
 
     def settle(self, authorized: Authorized, *, actual: Decimal | None = None) -> None:
@@ -609,7 +691,8 @@ class Pipeline:
         headers: dict[str, str],
     ) -> RequestContext:
         requested = dict.fromkeys(BudgetDimension, Decimal(0))
-        amount = extraction.args.get("payment.amount")
+        # The one spending argument; spec 11 rule A1 reads the same constant.
+        amount = extraction.args.get(SPEND_ARGUMENT)
         if isinstance(amount, int):
             # The extractor scales declared-numeric args by 10^4 (spec 10 §4.3); the ledger
             # and the caveat language use the same scale, so this converts back once, here.
@@ -644,6 +727,7 @@ class Pipeline:
             task_intent_text=task_intent_text,
             action_intent_text=action_intent_text,
             drift_mode=extraction.drift_mode,
+            taint_sinks=frozenset(extraction.sinks),
         )
 
     def _refuse(
@@ -728,6 +812,7 @@ class Pipeline:
         context_for_features: RequestContext | None = None,
         caveats: Sequence[Caveat] | None = None,
         policy_version: str | None = None,
+        taint: RecordedTaint | None = None,
     ) -> DecisionRecord:
         from agentiam_core.models import Budget, DecisionRecord
 
@@ -777,6 +862,7 @@ class Pipeline:
             drift_features=features,
             authority=self._authority(token, caveats),
             latency_us=int((time.perf_counter() - started) * 1e6),
+            taint=taint,
         )
 
     @staticmethod

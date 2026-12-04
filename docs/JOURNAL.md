@@ -4073,6 +4073,328 @@ reported the chain broken — the break itself was a `make demo-tamper` nobody h
 corrected). The same lesson as `STATUS.md` §3, one page further in: a console that renders
 correctly is not yet a console that tells the truth.
 
+### BC-01 · The grant list that would not have held, and a PEP that is now only a login
+
+The Builders Congress sprint (`BUILDER_TICKETS.md`) started from a check of
+2026-12-03. The lease protocol is prior art; what
+survives is bounding a *compromised* enforcement point. RD-2's restricted role was the plan
+for that, so it was checked against the ledger before anything was built. It did not hold.
+`UPDATE (leased, committed)` lets a PEP set `committed = 0` inside `ck_budgets_invariant`.
+`INSERT` on `leases` lets it write any lease. One shared role lets it release a neighbour's.
+
+What shipped instead is ADR-085:
+- `ACQUIRE`, `RELEASE` and `LEDGER_COMMIT` are `SECURITY DEFINER` functions.
+- Each PEP is its own login, and `leases.holder` records which login holds a lease.
+- A lease's TTL is bounded to an hour.
+
+Three things came out of building it:
+
+- **The ORM writes columns it never sets.** The escalation sink's `INSERT` names
+  `resolved_by`, `resolved_at` and `resolution_reason` as NULL. A column grant without them
+  refused every escalation. They are granted now, and the row-level-security policy is what
+  keeps them NULL.
+- **Five tests built an expired lease with a negative TTL.** The new bound refuses that, as it
+  should. Their setup now acquires earlier with a positive TTL, so each lease has the same
+  `expires_at` as before. No assertion changed.
+- **Two mutants, both caught.** Removing the holder check turns the neighbour tests red.
+  Granting the PEP group a write on `budgets` turns the raw-SQL tests red.
+
+Verified: integration 393 passed, chaos 10/10, and `make demo-hijack` run end to end against a
+fresh Postgres. One thing was *not* kept: the chaos run's rewritten result files. On this Windows
+host CH-01's invariant sampler took 14 samples in 31 s against the committed run's 127, because
+connection-refused is slow here. The invariant held either way (0 violations). Committing them
+would have replaced stronger evidence with weaker, so the committed results stay.
+
+### BC-02 · The page that listed a limit the token never honoured
+
+Gap 42 was a display bug with a core cause: `attenuate()` was never given the chain, so a
+child was compared with the grant alone. `authority_chain()` now folds the chain hop by hop,
+and `find_widenings()` names the ancestor behind each limit. The console refuses a widening at
+spawn and says who set the limit. `/run` shows the chain read back off the token. The tree
+panel rebuilds it from the ancestors' own records, which needs no PEP change (ADR-086).
+
+Writing the page test found an older bug: `/run` read `request.session` unconditionally. A
+console with no database has no session middleware, so the page crashed. The banner now comes
+from the request, and from the session only when there is one.
+
+### BC-03 · The slice that was not a number, and the sizing that lost on measurement
+
+BC-01's first write-up said a hijacked PEP "loses at most the slice it holds". Reading
+`ledger_acquire` against that sentence found it false: the function granted
+`min(requested, available)`, so a compromised login could call it again, and again, until the
+pool was empty. The claims were cut back to what held, and BC-03 became the ticket that makes
+"one slice" a fixed number.
+
+Spec 04 §12's `max_fraction × available` was the obvious fix, and it does not bound anything.
+Each acquire takes a fraction of what is left, so repeated acquires take it all. Capping what a
+login *holds* fails to acquire → settle → release → acquire, because settling frees room. What
+holds against both is a cap on what a login *draws* per window: its active leases at `granted`,
+plus the ones it closed inside the window at `settled`, at most `max_fraction × total`
+(ADR-087, proved in spec 04 §18.3). The window is counted on the ledger's clock and stamped by
+`ledger_retire` into the new `leases.closed_at`, so a caller that back-dates `now` cannot age
+its own leases out. A login with no room gets `capped`, which the PEP retries and does not
+confuse with an exhausted mandate.
+
+Found along the way:
+
+- **One mutant survived the first tests.** Disabling the cap turned 8 of the 10 share tests
+  red, and the other two do not depend on it. Counting an active lease at what is left
+  unspent (`granted − settled`) instead of `granted` passed all ten: spending inside a held
+  lease would have freed room. `test_spending_inside_a_held_lease_frees_no_room` now catches
+  it. Disabling the pool's `capped` branch turns its two tests red.
+- **The quarter default broke tests that were right.** Several BC-01 tests acquire 40 or 50 of
+  100 as a PEP login. They now set `max_fraction = 1` on their pool and say why. `make
+  demo-conc` does the same: it shows the sibling race, and a capped PEP would change what its
+  burst measures.
+- **The `/budgets` legend was invisible.** Its swatches used `--level-*` variables the
+  stylesheet never defined, so they rendered transparent. They have real colours now, and the
+  page's new share rows (a hard line at the share, the fill for what each login has drawn, a
+  tick for its lease) were checked against the variables that exist.
+
+Adaptive sizing (T-015) was built as spec 04 §12 describes and measured before it was allowed
+to become a default (`make bench-lease-sizing`, `docs/benchmarks/lease-sizing.md`). It lost.
+With the spec's defaults, steady load took 6 round trips instead of fixed 5,000's 33 and
+stranded 11.3× the budget; bursts, 8 instead of 90 and 57.6×. A 5 s horizon narrowed it to 1.9×
+and 8.8× and still lost on idle budget. Nothing refused more except fixed 500, which refused
+half of every burst. On loopback an `ACQUIRE` costs milliseconds, so the round trips saved are
+worth less than the budget stranded. Adaptive ships off by default; the page says why in
+numbers computed from its own JSON, and a unit test keeps the page equal to them.
+
+One thing was *not* kept: the full unit run rewrites eleven committed benchmark files
+(`pb2-breakdown.json` and the chaos results) from this host, which measures slower than the
+committed runs. They were restored, for the same reason as BC-01's chaos files.
+
+### BC-04 · The ceiling that bounded nothing, and a bound met to the taka
+
+The ticket asked for "the worst case if hijacked" on every node, and its design said an agent's
+worst case was "bounded by its ceiling and the pool". Writing the proof (spec 11 §3) found the
+ceiling bounds nothing: `BudgetCeiling` compares each call's request with the cap, so a ৳5,000
+token can make as many ৳5,000 calls as the pool allows. The bound that does hold comes from
+BC-03. Every grant the agent's calls ride on is drawn by a capped PEP login, so over a token
+that lives `h` the books move at most `|logins| × share × ⌈h / window⌉`, or the pool, whichever
+is less. A token with no expiry, or a pool an uncapped login has drawn from, has only the pool.
+An agent whose scopes reach no spending tool is worth ৳0, and so is its subtree, because scopes
+only narrow.
+
+The PEP side found BC-03's claim too narrow. Spec 04 §18.3 said a hijacked PEP draws one slice
+"of each pool it serves". `ledger_acquire` takes any mandate id and does not refuse an expired
+mandate, so the login reaches every `spend_bdt` row on the ledger. Claim 4 now says so, and a
+login's figure sums one slice per pool. Pinning logins to the pools they serve would shrink it.
+It is noted as open (spec 11 §6) and not built, because in the demo every PEP serves every
+mandate.
+
+Every figure is computed by a pure function over plain facts (`agentiam_core.exposure`), so the
+rules are unit-tested, with two Hypothesis properties: narrowing an agent's scopes never raises
+its figure, and a capped login never exceeds `min(unspent, max(share, holding))`. The control
+plane only reads Postgres. The claim that matters most is measured, not argued.
+`test_a_hijacked_pep_moves_exactly_its_predicted_share_and_no_more` lets an honest PEP draw
+part of its share, predicts the login's figure, then plays the attacker through the ledger's
+own API until Postgres says `capped`. What moved equals the prediction exactly. `make
+demo-hijack` does the same on stage: it prints the prediction before the attack, drains, and
+reports the two side by side.
+
+Found along the way:
+
+- **The mutation check.** Dropping the `holding +` term from the PEP rule turned two unit tests
+  and the tight-bound integration test red. A bound that only looked right would have passed
+  the unit tests alone. The measured drain is what pins it.
+- **The demo's task could not find its pool.** `seed_demo` created the mandate row without a
+  `task_id`, so `/v1/exposure` for the demo task had no pool to bound against. `ensure_row`
+  now takes the task id and fills it in on conflict, without overwriting one already set.
+- **The test fixture tripped the audit chain's own check.** Audit records written with no
+  `prev_hash` past the first row violate `ck_audit_records_genesis_only_seq_one`. The fixture
+  chains them, as the emitter does.
+- **The spending argument has one name.** The PEP turns `payment.amount` into a `spend_bdt`
+  request. The exposure rules decide which tools spend by the same constant, now imported by
+  the pipeline from `agentiam_core.exposure`, so the two cannot drift apart.
+- **Without a route table, everything spends.** The control plane reads the PEPs' route table
+  from `AGENTIAM_CONTROLPLANE_ROUTES_PATH` (set in compose and k3s). Unset, every scope counts
+  as spending, which over-states and never under-states. Set but unreadable, it refuses to start,
+  because an over-stated graph on screen would read as a finding.
+
+What it does not bound, and says so on screen: a PEP calling its own upstream tool directly
+with that tool's credentials. The graph draws those edges as unbounded instead of leaving them
+out.
+
+### BC-05 · The first baseline, and the two numbers that did not flatter us
+
+Every budget figure AgentIAM had published was AgentIAM against AgentIAM. BC-05 compares the
+budget path with the designs it replaces, on the question BC-01, BC-03 and BC-04 built
+towards: one PEP is compromised, so how much does it take, and what does the design cost
+honest traffic for that answer? Building five more ledgers in SQL to measure two quantities
+that the allocation rule decides would have been most of the work for none of the insight.
+So each design is its rule, run as a model over one seeded trace (ADR-089), and AgentIAM's
+rule in that model is checked against Postgres. Replayed through the real `ledger_acquire`,
+`ledger_commit_batch` and `ledger_release` as two PEP logins, every decision, grant and take is
+identical. BC-03's surviving mutant, counting an active lease at what it has left, turns that
+check red at both shares, and five unit tests with it.
+
+The headline held: without a cap, every shared design (B1, Doorman, B3) loses 77–87% of the
+pool in the first hour, and with one the loss is the share to the taka. The details were less
+comfortable, and all of them are on the page:
+
+- **The model first had no lease expiry, and it flattered leases twice.** It counted about 6
+  round trips per PEP-hour and showed PEPs paying through an outage from their last lease. The
+  deployed lease lives 60 s and is renewed past half its life. With that in the model, leases
+  make 240 round trips per PEP-hour against B1's 57 at this load, and stop within a TTL when
+  the ledger goes away. The honest claim is narrower: no request waits on the ledger.
+- **The outage column first blamed the outage for the static split's empty slices.** It is now
+  the refusals an outage adds over the same requests without it, which for the static split is
+  zero, as it should be.
+- **The deployed 25% share does not beat the static split on loss.** On every profile it loses
+  more in the first hour (25% against 15–22%). It wins on refusals. A 10% share wins on both on
+  even and skewed demand. Under a one-hour burst no share wins on both. The default is not
+  changed here: that is a product decision, and the page says what each setting costs.
+- **The headline's first wording said "beats on both axes"** where both designs refused 0%. It
+  now says "loses less and refuses no more", and the sentence is computed from the JSON.
+
+The figure is three small multiples of loss against refusals, and was looked at before
+committing, in both colour schemes. The first render filled AgentIAM's line as a polygon,
+because the class's fill beat the path's `fill="none"`, and stacked six labels on the 0% line.
+The labels now place themselves clear of each other and of every marker, with leader lines
+where they had to move.
+
+### After BC-04 and BC-05 · Acting on what they found
+
+Four findings came out of the two tickets. Each was weighed on what it would measurably change.
+
+- **Expired mandates were leasable.** Fixed: migration `0013` makes `ledger_acquire` answer
+  `expired` for every caller (ADR-090). It costs nothing honest, because every token under the
+  mandate has expired with it, and it removes whole pools from a hijacked PEP's reach. The
+  tests cover a PEP login and the owner refused, a mandate not yet expired still leasing, and
+  a lease taken before expiry still settling and releasing. The exposure query now draws such
+  a pool as *settles only*. The check runs on the ledger's clock, so this host's Docker VM,
+  eleven minutes ahead, does not make the tests flaky.
+- **A 10% share beats the static split; the 25% default does not.** Not changed. A capped PEP
+  cannot pass a payment larger than its share, and the demo pays ৳75,000 on a ৳500,000 pool,
+  which a 10% share refuses. The guidance went into spec 04 §12 instead.
+- **Pinning logins to pools** would bound a hijacked PEP to its own mandates. Not built: every
+  PEP serves every mandate in the demo, so no figure would move.
+- **The per-call ceiling and the lease's renewal round trips** stay as they are. Per-agent
+  allocation rows already give an agent a cumulative bound, and no request waits on a renewal.
+
+### BC-06 · A record that names who wrote it, and a file that proves it without the database
+
+BC-01 to BC-05 bounded what a compromised PEP can spend. What it could *write* was not
+bounded: its login appends audit records, and a record naming any `pep_id` verified as well as
+an honest one. An owner credential could recompute every `record_hash` after an edit, and
+`verify_chain` passed. Both are now caught, and both have an integration test that shows the
+old check passing and the new one failing on the same rows.
+
+Each PEP signs every record with an Ed25519 key it generates at boot and registers under its
+own login, and the audit service seals the chain into signed RFC 9162 Merkle checkpoints
+(spec 12, ADR-091). A payment's custody exports as one file: the task's records, the key
+certificates, the checkpoints with a Merkle path for each record, the approval, and a signed
+manifest. `verify_custody.py` checks it with one public key and imports nothing that could
+reach a database (a subprocess test pins that). The tree was checked against Certificate
+Transparency's published vectors before anything was built on it, and all eight roots match.
+
+What the build found:
+
+- **The signature was cheap; canonical JSON was not.** Canonicalizing a 1,061-byte record
+  takes 134 µs and the signature 36 µs. The old chain hash canonicalized inside itself, so
+  signing separately would have done that work twice. The hash and the signature now share one
+  canonicalization (a property test pins that the new hash equals the old). Per record the
+  drain task does 179 µs of work instead of 145 µs, none of it on the request path.
+- **The first seal-lock test could not fail.** Two concurrent seals raced through `gather`, and
+  removing the advisory lock left them passing, because the race rarely opened. The test now
+  holds the lock from a second connection and requires `seal()` to still be waiting half a
+  second later. Without the lock it goes red every time. Removing the `pep_id` ownership check
+  turns its test red as well.
+- **The spec put the approval's signature in a column on `escalations`.** That cannot work: a
+  PEP's ORM reads and writes `escalations` under column grants, and a new column is one it
+  would be refused. The signature lives in its own table, the spec says so, and a test shows a
+  PEP login refused on every table the audit service signs.
+- **A seal never judges the chain.** The tempting rule, refusing to seal a broken chain, would
+  let anyone who can break it stop every later checkpoint. A seal records what is there, and
+  the verifier says whether that is valid.
+- **The graph's first render told two small lies.** A line from a depth-1 agent to its decision
+  ran behind a depth-2 agent, which read as a delegation that never happened. And when one
+  record was changed, the checkpoint that sealed it turned red, though the checkpoint was the
+  part still telling the truth. Agents are now laid out one per row, so a line bends only in
+  the gap before its target. A failed check marks the node it is about: the decision, here,
+  with the red edges leading to it from the PEP that signed it and the checkpoint that sealed it.
+  Both views were rendered and looked at, honest and tampered.
+
+Still open, and written into spec 12 §9: a database writer can fabricate records under a key
+they register themselves until the next seal (60 s), and whoever holds both the database and
+the audit key can forge everything. External anchoring would close that, and is not built.
+
+
+### BC-07 · Where a payee came from, and the payee an approval names
+
+APICTA-05 showed an injection refused because the reader never held `payment:initiate`. The
+case it did not cover is the one that matters: a reader reads a bank-change invoice, hands the
+account to a payer that may pay, and every check the PEP had passes. The PEP never sees what
+agents say to each other, but it serves the invoice and decides the payment, so it can connect
+the two by value (spec 13, ADR-092). A payee carried by an untrusted response, and vouched for
+by nothing trusted in the task, escalates; the record names the read, never the value.
+
+What the build found:
+
+- **The ticket's own design did not survive measurement.** BC-07 as written spread taint down
+  the delegation tree and asked for approval on any tainted agent's payment. That is lineage,
+  and `bench_taint.py` shows what it costs: it escalates all 4 honest payments along with all 8
+  injected forms, because every payment follows an invoice read. Provenance escalates 6 of 8
+  injected forms and 1 of 4 honest ones. The two it misses are values the model has to compute
+  (base64, reversed), which no response contains. The demo beat the ticket asked for (the
+  reader ringed, its sibling filled orange, the payment in the CFO's queue) is drawn from the
+  provenance flows.
+- **An approval approved any payee.** Approving ৳75,000 to one account re-minted a token that
+  could pay ৳75,000 to anyone. The approval now pins the escalated request's sink values into
+  the elevated token's authority block, and `decide()` refuses any other value. Only the
+  authority block is read: a holder can append any fact to its own token, so a pin in a later
+  block would let injected content vouch for itself.
+- **Indexing was dominated by hashing, and the shared copy by hex.** The first version took
+  16.9 ms and shipped 189 KB to Redis for an 18 KB response. Hashing each distinct window once,
+  and packing each digest set as one base64 string of raw bytes, gave 12 ms and 101 KB with
+  the same index. A 1 KB invoice costs 0.8 ms, on declared source routes only.
+- **The tee holds the last chunk, not the first.** The PEP forwards each chunk once the next
+  has arrived and indexes before releasing the last, so the response still streams and an
+  agent never holds a whole response the PEP has not indexed. A unit test reads the index the
+  instant the client has the body, with no sleep and no flush.
+- **Eight lifespan tests had been failing since BC-06,** on the record-key registration BC-06
+  added to the PEP's boot, which reached whatever Postgres answered on the tests' placeholder
+  URL. They stub that registration now, as they stub every other boot-time I/O.
+- **The tree's two strips rendered as empty bars.** Their CSS set `display`, which outranks the
+  `hidden` attribute; BC-04's exposure strip had shown an empty red bar on every task since it
+  shipped. Found by screenshotting the overlay on the live stack.
+
+Run on the live stack: the honest payment goes through, the bank-change payment escalates
+naming the reader's decision, the approval screen shows the payee it pins, the retry pays, and
+the same token with another payee is refused. The seeded 138-call scenario runs unchanged
+(132 allowed, each refusal its own layer's), so declaring the demo's routes broke nothing.
+
+### BC-08 · The runbook, rehearsed on the stack
+
+`DEMO.md` was the BIIN/APICTA runbook: eight beats, one of which (goal drift) could not be
+shown, and none of BC-05 to BC-07. It is now the Builders Congress one: a shot list for the
+3-minute video, a 10-minute live run of nine beats each started by one command or one page, a
+five-minute cut, and thirteen failure drills. The deck's demo slide now shows the bank-change
+invoice instead of the doc reader's refusal, its fourth impact figure is the hijacked PEP's
+12 of 12, and "a hijacked enforcement server loses at most one budget slice" left the Next
+slide, because it is built. Both narration scripts match the deck.
+
+Rehearsing the beats on the stack found two things a reading would not have:
+
+- **The custody beat failed on a volume older than BC-06.** The demo task held 13 records from
+  September, written before migration `0014`, and the verifier reported them unsigned, which is
+  the rule (ADR-091). `demo-custody` printed only *UNEXPECTED*, which reads as a bug in front of
+  a judge. It now names the cause and the fix, and the runbook resets the stack first (F-12). A
+  record that looked changed after signing turned out to be the beat's own deliberate one-byte
+  change, read from the wrong file during the investigation.
+- **The tree's strips were visible while empty**, the BC-07 fix above.
+- **The taint beat's honest payment was refused `LEASE_UNAVAILABLE` on a freshly seeded
+  stack.** It paid ৳4,800 against a 5,000 lease that the seed had drawn down, before the
+  top-up landed: correct fail-closed behaviour, and the wrong thing to show. The beat now pays
+  ৳1,800 (and `inv_005` says so), and retries a `LEASE_UNAVAILABLE` once, as its 429 asks;
+  `tests/unit/test_demo_taint.py` pins both. The unpaced seed shows the same refusal twice in
+  138 calls; the paced `make demo-seed` the runbook uses showed none (133 allowed, one refusal
+  per layer).
+
+The MCP ladder (9 of 9 rungs as REST decides them), the hijacked PEP (12 of 12 refused or
+capped) and the seeded scenario all ran unchanged after the demo routes declared their sources
+and sinks.
 ---
 
 ## What the numbers looked like at T-033
@@ -4119,6 +4441,8 @@ are kept here with their original findings. Open gaps stay in `STATUS.md` §4.
 
 | # | Gap | Impact if left | Where it lands |
 |---|---|---|---|
+| ~~8~~ | ~~**`ACQUIRE` does not clamp by `max_fraction`.**~~ — **closed by BC-03 (ADR-087).** Not by the clamp §4.1 described, which bounds one grant and falls to repeated acquires, but by a cap on what one login draws per window, `max_fraction × total`, inside `ledger_acquire`. Original finding: Spec 04 §4.1's clamp is mathematically incompatible with T-013's own acceptance test, applied to a fixed caller-`requested` amount (ADR-015, measured) | No single-PEP-crash blast-radius bound beyond `ttl` — a PEP can be granted more than a quarter of the pool in one `ACQUIRE` | T-015 (adaptive lease sizing, deferred) — that's where the formula actually applies **Closed by BC-03** (migration `0012`, spec 04 §18.3): a login holds, and commits per window, at most its share; `make demo-hijack` shows the drain capped. |
+| ~~42~~ | **CLOSED (BC-02, ADR-086).** ~~`/run` displays the declared ceiling, not the effective one~~ A spawn is now checked against the parent's whole chain and refused with the ancestor that set each limit (*"a ceiling of ৳9,000 is above ৳5,000, set by agt-payer"*); `/run` shows each agent's effective ceiling and its chain read back off the token, and confirms a spawn. Original finding: **`/run` displays the declared ceiling, not the effective one.** A child spawned at ৳9,000 under a ৳5,000 parent is accepted without a warning and listed at ৳9,000; the token still enforces ৳5,000 (a ৳6,000 payment was refused `BUDGET_EXHAUSTED_CAVEAT`) and the identity tree shows 5,000. Spawning also gives no confirmation — the banner keeps the previous call | Two pages disagree about one agent's limit; a judge reading `/run` is told a number the system will never honour | Pass `ancestor_caveats` to `attenuate()` so a widening is refused at spawn (its own docstring's remedy), or display the effective ceiling |
 | ~~38~~ | **CLOSED (APICTA-09, ADR-084).** ~~Under sustained enqueue, settle-before-release did not settle everything before the release.~~ `drain()` now flushes everything enqueued before it began, by items popped; a reservation settles against the lease that funded it; a replaced lease is retired only once its open reservations settle (bounded by `retire_wait`). Measured: B3 ৳9,000 of ৳9,000 recorded (was ৳4,920), the in-flight probe ৳190 of ৳190 (was ৳140) | Unrecorded spend is available again: the pool can be spent twice by the amount lost. Needs enqueue to outpace one flush — a high request rate, or a slow ledger (CH-5's 500 ms, never run). The chaos suite's invariant checker cannot see it: the books stay inside the pool | APICTA-09, with gap 37. Drain until everything enqueued before the release has been flushed, measured by items popped rather than queue length; probe the in-flight path before deciding its fix; `make chaos` and `make bench-compare`  |
 | ~~37~~ | **CLOSED (APICTA-09, ADR-084).** ~~A payment whose amount is not extracted is authorized with nothing reserved.~~ A route mapping `payment.amount` must declare it `:number` and refuses a request without it, over REST and MCP; a body-mapped route's body is read whatever its label (spec 10 §4.4, §6) | Not reachable on the demo: its FastAPI tools refuse a non-JSON content type and a missing amount with 422/400, over REST and MCP alike. Against a lenient upstream it is an unbudgeted payment | A route that spends must require its amount — refuse the request when the mapped spend argument is absent, rather than relying on the upstream to — and refuse a non-JSON content type on routes that map a `body.` source. Money path: APICTA-09, with gap 38 and `make chaos`  |
 | ~~24~~ | **CLOSED.** ~~`docs/benchmarks/performance.md` has no CI drift-check.~~ `generate_benchmark_results.py --check` now runs in the `evidence-pack` job — deliberately not in `quality`, whose benchmark step rewrites the JSON the check reads. The tolerance-band problem this gap describes does not arise: `--check` renders from the *committed* JSON, so it is deterministic; only re-running the benchmark is noisy, and that half is separately gated by `test_the_whole_decision`'s `p99 < 1000 µs` assertion. `make benchmarks` / `.\make.ps1 benchmarks` added too. Original finding:  Unlike `chaos-results.md` (wired into `make chaos` and a nightly CI job), `generate_benchmark_results.py` is called by no CI job, `Makefile` target, or `make.ps1` target — confirmed by grepping all three, zero hits. Found because it was stale at HEAD (T-055, ADR-055) and resynced there; the staleness itself is fixed, the missing gate is not | The file can silently drift from `pb2-breakdown.json`/`nfr2-load.json` again with nothing to catch it, the same way it already had | T-053 owns the fix. A byte-exact `--check` in CI is not simply copy-pasteable from `generate_chaos_results.py`'s pattern: PB-2's raw timings vary run to run by design (measured: policy step median 143.1 µs vs 135.3 µs, same machine, a few seconds apart), so a naive check would fail on ordinary noise rather than a real regression — needs a tolerance band or a structural check, a design decision this ticket deliberately left to T-053 rather than deciding unilaterally |

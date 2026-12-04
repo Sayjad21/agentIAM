@@ -45,9 +45,10 @@ Steps 1–7 decide. Steps 8–10 act on the decision and belong to the PEP, not 
 | 1 | Extract token, scope, tool, args | PEP (T-020) | `MALFORMED_REQUEST` |
 | 2 | Verify the biscuit chain | `tokens.verify` (T-007) | `TOKEN_TOO_LARGE`, `MALFORMED_REQUEST`, `TOKEN_INVALID_SIGNATURE`, `TOKEN_NOT_YET_VALID`, `TOKEN_EXPIRED`, `DEPTH_EXCEEDED`, `VERIFICATION_LIMIT_EXCEEDED` |
 | 3 | Check revocation | `decision.decide` | `TOKEN_REVOKED`, `ANCESTOR_REVOKED` |
-| 4 | Evaluate the token's caveats | `decision.decide` | `SCOPE_NOT_GRANTED`, `SCOPE_ATTENUATED_AWAY`, `TOOL_DENIED`, `ARG_PREDICATE_FAILED`, `INTENT_MISMATCH`, `BUDGET_EXHAUSTED_CAVEAT`, `DEPTH_EXCEEDED`, `APPROVAL_REQUIRED` |
+| 4 | Evaluate the token's caveats, and an approval's pins | `decision.decide` | `SCOPE_NOT_GRANTED`, `SCOPE_ATTENUATED_AWAY`, `TOOL_DENIED`, `ARG_PREDICATE_FAILED`, `INTENT_MISMATCH`, `BUDGET_EXHAUSTED_CAVEAT`, `DEPTH_EXCEEDED`, `PINNED_ARGUMENT_MISMATCH`, `APPROVAL_REQUIRED` |
 | 5 | Evaluate the policy bundle | `decision.decide` | `POLICY_DENIED`, `POLICY_BUNDLE_STALE` |
 | 6 | Check intent drift | `decision.decide` | `DRIFT_ESCALATION` |
+| 6b | Check where a sink value came from (spec 13, BC-07), on routes with `sinks` only | `decision.decide` | `TAINTED_ARGUMENT`, `TAINT_UNKNOWN` |
 | 2a | Find the token's mandate's pool | PEP, `LeasePoolRegistry` (APICTA-02) | `MANDATE_UNKNOWN`, `LEASE_UNAVAILABLE` (pool being created), `BUDGET_EXHAUSTED_MANDATE` (pool spent) |
 | 7 | Reserve from the local lease | `decision.decide` | `BUDGET_EXHAUSTED_MANDATE`, `LEASE_UNAVAILABLE` |
 | 8 | Forward upstream | PEP (T-018) | `UPSTREAM_ERROR` — **not a decision**, see §6 |
@@ -85,7 +86,15 @@ not have, so raising it to a human asks them a question with only one correct an
 Caveats are evaluated root-first. Two failing caveats produce the outcome of the one nearer the
 root, because that is the broader restriction and the one whose removal is a larger decision.
 
-### 3.3 Drift never denies
+### 3.3 Drift and taint never deny
+
+Step 6b runs after every deny check of steps 3 to 6 and, like drift, can only escalate: a payee
+taken from an invoice may be an honest change of bank, and a person decides. It is named ahead
+of a step-4 `APPROVAL_REQUIRED`, because the approver should see why the payment is suspect,
+not only that it needs approval. A pin (step 4) is a deny, because the token's own authority
+block says the request is not what was approved.
+
+### 3.3a Drift
 
 Step 6 can only escalate or flag (`PLAN.md` §6.6, T-036). A drift score is a heuristic over
 natural language, and a heuristic that can deny is a heuristic that can deny a legitimate
@@ -162,6 +171,8 @@ that every code is reachable and every deny in the source cites one.*
 | `DEPTH_EXCEEDED` | step 2 (block count) or step 4 (`DepthLimit` caveat) |
 | `TOKEN_REVOKED`, `ANCESTOR_REVOKED` | step 3 |
 | `SCOPE_NOT_GRANTED`, `SCOPE_ATTENUATED_AWAY`, `TOOL_DENIED`, `ARG_PREDICATE_FAILED`, `INTENT_MISMATCH`, `BUDGET_EXHAUSTED_CAVEAT`, `APPROVAL_REQUIRED` | step 4 |
+| `PINNED_ARGUMENT_MISMATCH` | step 4, under an approval's elevated token only (spec 13 §6). Added by BC-07 |
+| `TAINTED_ARGUMENT`, `TAINT_UNKNOWN` | step 6b (spec 13 §5). Added by BC-07 |
 | `POLICY_DENIED`, `POLICY_BUNDLE_STALE` | step 5 |
 | `DRIFT_ESCALATION` | step 6 |
 | `BUDGET_EXHAUSTED_MANDATE`, `LEASE_UNAVAILABLE`, `LEASE_NOT_ACTIVE` | step 7, and the ledger (T-013, T-014). `BUDGET_EXHAUSTED_MANDATE` **also from step 4** — see §7.1 |
@@ -209,7 +220,9 @@ gets a validation error rather than a PII leak into the audit ledger, the consol
 evidence pack.
 
 `reason_detail` is prose written by this pipeline and must name caveats, dimensions and policy
-statements — never argument values. A deny reason reading *"amount 4,500,000 exceeds…"* has
+statements — never argument values. A taint escalation names the argument label and the read
+the value came from (its decision id, agent and tool), and `DecisionRecord.taint` carries the
+same, never the value (spec 13 §5). A deny reason reading *"amount 4,500,000 exceeds…"* has
 copied the payload into the audit trail by another route.
 
 ### 8.1 `role` is recorded, and is a claim rather than a fact
@@ -266,9 +279,9 @@ the rest.
 | `OK` | *the upstream's* | An allow is a proxy hop; the client sees what the tool returned |
 | `MALFORMED_REQUEST`, `TOKEN_INVALID_SIGNATURE`, `TOKEN_EXPIRED`, `TOKEN_NOT_YET_VALID`, `TOKEN_TOO_LARGE` | **401** | *Who are you?* — the credential is absent, unreadable, or out of date. Retrying with a fresh token is the fix |
 | `TOKEN_REVOKED`, `ANCESTOR_REVOKED` | **401** | Also a credential problem, and deliberately indistinguishable from expiry at the status level — §11.1 |
-| `SCOPE_NOT_GRANTED`, `SCOPE_ATTENUATED_AWAY`, `TOOL_DENIED`, `ARG_PREDICATE_FAILED`, `INTENT_MISMATCH`, `DEPTH_EXCEEDED`, `POLICY_DENIED`, `MANDATE_UNKNOWN` | **403** | *You are who you say, and you may not do this.* A fresh token of the same authority changes nothing |
+| `SCOPE_NOT_GRANTED`, `SCOPE_ATTENUATED_AWAY`, `TOOL_DENIED`, `ARG_PREDICATE_FAILED`, `INTENT_MISMATCH`, `DEPTH_EXCEEDED`, `POLICY_DENIED`, `MANDATE_UNKNOWN`, `PINNED_ARGUMENT_MISMATCH` | **403** | *You are who you say, and you may not do this.* A fresh token of the same authority changes nothing |
 | `BUDGET_EXHAUSTED_MANDATE`, `BUDGET_EXHAUSTED_CAVEAT`, `LEASE_UNAVAILABLE`, `RATE_LIMITED` | **429** | Exhaustion, not authority. The request may succeed later — after a top-up, a refund, or a new mandate — and 429 is the only standard code that says *not now* without saying *never* |
-| `APPROVAL_REQUIRED`, `DRIFT_ESCALATION` | **403** | Not permitted **yet**. The escalation id travels in the body, because a client that cannot see it cannot follow up |
+| `APPROVAL_REQUIRED`, `DRIFT_ESCALATION`, `TAINTED_ARGUMENT`, `TAINT_UNKNOWN` | **403** | Not permitted **yet**. The escalation id travels in the body, because a client that cannot see it cannot follow up |
 | `CONTROL_PLANE_UNAVAILABLE_FAIL_CLOSED`, `POLICY_BUNDLE_STALE`, `VERIFICATION_LIMIT_EXCEEDED`, `LEASE_NOT_ACTIVE` | **503** | *We could not decide.* Distinct from a denial: the fix is operational, and a client is right to retry |
 | `UPSTREAM_ERROR` | **502 / 504** | Not a decision at all — §6 |
 

@@ -12,11 +12,14 @@ from datetime import UTC, datetime
 from decimal import Decimal
 
 import pytest
+from hypothesis import given
+from hypothesis import strategies as st
 
 from agentiam_core.errors import CanonicalizationError
 from agentiam_core.hashing import (
     canonical_json,
     chain_hash,
+    chain_hash_canonical,
     hash_object,
     intent_hash,
     sha256_hex,
@@ -262,3 +265,24 @@ class TestTheMinterAndTheVerifierAgreeOnIntent:
         decomposed = unicodedata.normalize("NFD", composed)
         assert composed != decomposed
         assert intent_hash(composed) == intent_hash(decomposed)
+
+
+_JSON_SCALARS = st.none() | st.booleans() | st.integers() | st.text(max_size=20)
+_JSON = st.recursive(
+    _JSON_SCALARS,
+    lambda inner: (
+        st.lists(inner, max_size=4) | st.dictionaries(st.text(max_size=8), inner, max_size=4)
+    ),
+    max_leaves=20,
+)
+
+
+class TestChainHashFromCanonicalBytes:
+    """`chain_hash_canonical` is `chain_hash` with the body canonicalized once (spec 12 §3.1)."""
+
+    @given(
+        prev=st.none() | st.text(alphabet="0123456789abcdef", min_size=64, max_size=64),
+        body=st.dictionaries(st.text(max_size=8), _JSON, max_size=6),
+    )
+    def test_it_is_chain_hash(self, prev: str | None, body: dict[str, object]) -> None:
+        assert chain_hash_canonical(prev, canonical_json(body)) == chain_hash(prev, body)

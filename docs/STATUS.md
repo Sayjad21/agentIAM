@@ -4,7 +4,7 @@ What is built, what is left, and what is known to be wrong — current state onl
 lives in [`JOURNAL.md`](JOURNAL.md): every ticket's narrative, the fix queue from the manual
 passes (former `TODO.md`, items 1–34), and every closed gap with its original finding.
 
-**Last updated:** 2026-10-18. Keep this current at every ticket — a stale status page is worse
+**Last updated:** 2026-12-04. Keep this current at every ticket — a stale status page is worse
 than none.
 
 ---
@@ -13,13 +13,13 @@ than none.
 
 | | |
 |---|---|
-| **Tickets** | **49 of 53 in scope done** · T-057 partly done · T-058, T-059, T-061 (reduced) left · 8 deferred · 61 defined (`PLAN.md` §9) |
+| **Tickets** | **50 of 54 in scope done** (T-015 in BC-03) · T-057, T-058 superseded by BC-08 · T-059, T-061 (reduced) left · 7 deferred · 61 defined (`PLAN.md` §9). Sprint: BC-01…BC-08 of 8 done |
 | **Milestones** | Everything through hardening (T-051…T-056) is complete. Demo and submission (T-057…T-061) is in progress |
 | **Tests** | 3,567 collected. `make check` runs 3,178, all passing; the other 389 are `integration`, `e2e`, `chaos` and `perf`, each run by its own target and CI job |
 | **Coverage** | `agentiam-core` 100% of statements, held since T-005. Whole tree ~98% when last measured (T-051). Reported, not gated — gap 14 |
 | **CI** | Nine jobs on push/PR: lint, types and tests with the NFR-1 benchmark · integration against real Postgres · end-to-end slice · core purity · evidence pack, `performance.md` and `chaos-results.md` drift checks · compose health · full demo stack (NFR-8) · security scan (bandit, pip-audit, trivy, gitleaks, SBOM, log secret scanner) · nightly chaos. `release.yml` is tag-triggered and has never run against a real tag |
-| **Specs** | 10 (`specs/01`…`10`), each written before its code |
-| **ADRs** | 84 (ADR-001…ADR-084) |
+| **Specs** | 12 (`specs/01`…`12`), each written before its code |
+| **ADRs** | 91 (ADR-001…ADR-091) |
 
 ---
 
@@ -30,7 +30,7 @@ than none.
 | Area | Done | Deferred |
 |---|---|---|
 | Specs, models, tokens, attenuation, SDK (T-001…T-011) | T-001…T-009, T-011 | T-010 |
-| Ledger, leases, invariants, sibling budgets (T-012…T-017) | T-012…T-014, T-016, T-017 | T-015 |
+| Ledger, leases, invariants, sibling budgets (T-012…T-017) | all (T-015 in BC-03) | — |
 | PEP, decision pipeline, extractor, pool, emitter, Cedar, thin slice, bundles (T-018…T-025) | all | — |
 | Activation gate, Cedar UI, NL compiler (T-026…T-031) | all (T-031 in APICTA-01 Part D) | — |
 | Drift (T-032…T-036) | T-032, T-033, T-036 | T-034, T-035 |
@@ -47,26 +47,101 @@ reader (gap 2), the tool catalogue and per-path roles (ADR-069), lease renewal o
 
 ### Remaining
 
-**The sprint is [`APICTA_TICKETS.md`](APICTA_TICKETS.md)** — nine tickets, all done as of
-2026-10-18 (APICTA-09 was added for the money-path defects two of the others found), that wired
-up the rows of §3 before APICTA. Its status table is the live record of that work;
-this page is updated as each ticket closes a gap.
+**The sprint is [`BUILDER_TICKETS.md`](BUILDER_TICKETS.md)** (from 2026-12-03) — eight
+tickets for the International AI Builders Congress: the ledger moved inside Postgres with one
+login per PEP, effective authority, adaptive leases, the exposure graph and its experiment, a
+signed custody graph, a taint graph, and the demo script. APICTA is no longer the target; its
+sprint, [`APICTA_TICKETS.md`](APICTA_TICKETS.md), finished all nine tickets on 2026-10-18.
+BC-08 supersedes the remaining parts of T-057…T-059 below.
+
+**BC-01 is done (2026-12-03).** Each PEP connects to Postgres as its own login, which can call
+`ledger_acquire`, `ledger_release` and `ledger_commit_batch` on its own leases and write no
+ledger table (migration `0011`, spec 04 §18, ADR-085). A compromised PEP can no longer raise a
+ceiling, erase spend, mint or steal a lease, approve an escalation or rewrite the audit trail.
+It can still lease through `ledger_acquire`, up to its share (BC-03). Shown by
+`make demo-hijack`. Still open: the PEP's own
+direct calls to its upstream tool.
+
+**BC-02 is done (2026-12-03).** A spawn is checked against the parent's whole chain and refused
+naming the ancestor that set each limit; `/run` and the identity tree show the chain (ADR-086,
+gap 42 closed).
+
+**BC-03 is done (2026-12-03).** `ledger_acquire` caps what each PEP login may draw from a pool:
+`max_fraction × total` per `share_window`, a quarter per hour by default, set per mandate
+(migration `0012`, spec 04 §18.3, ADR-087). A PEP cut off within one window has drawn at most
+one share of each pool — every pool on the ledger, as BC-04 found; past it Postgres answers `capped`, which the PEP retries and
+does not mistake for an exhausted mandate. `/budgets` draws each login against its share, and
+`make demo-hijack` ends with the drain attacks capped. Adaptive sizing (T-015) is built and off
+by default: measured against fixed 5,000 it trades fewer round trips for 2–58× the stranded
+budget, and no setting won on all three measures (`docs/benchmarks/lease-sizing.md`). Gap 8 is
+closed.
+
+**BC-04 is done (2026-12-04).** Before anything runs, `/v1/exposure/{task_id}` gives every agent
+and every PEP login its worst case if hijacked: an upper bound, the rule that sets it, and the
+assumptions it rests on (spec 11, ADR-088). The identity tree overlays it and draws an agent's
+attack path. Two findings: a token's spend ceiling is checked per call, so it does not bound a
+hijacked agent (the pool and the capped logins' draw rate do); and a PEP login can lease from
+every pool, not only the mandates it serves (spec 04 §18.3 claim 4 corrected). The PEP bound is
+tight: `make demo-hijack` prints it, attacks, and the drain moves exactly that amount. A PEP's
+direct calls to its own upstream are shown as unbounded, which is what they are.
+
+**BC-05 is done (2026-12-04).** The first comparison of AgentIAM's budget path against the
+designs it replaces (ADR-089, `make bench-exposure`, `docs/benchmarks/exposure.md`). It runs
+six designs as models over one seeded trace, and AgentIAM's model is checked against the real
+ledger decision for decision. Without a cap, every shared design loses 77–87% of the pool to
+one compromised PEP in the first hour. With one, the loss is the share exactly: 10% loses 10%
+and refuses nothing on even and skewed demand, where the static split loses 15–20% and refuses
+up to 16%. Under a one-hour burst no share beats the static split on both axes. Two costs of the
+deployed lease are now measured. Renewal makes 240 round trips per PEP-hour at this load, more
+than B1's 57 but none on the request path. A two-minute ledger outage refuses about 80% of the
+requests made during it. `research/lease-plan.md` GAP-D is closed for the budget path.
+
+**Acted on after BC-04 and BC-05 (2026-12-04).** `ledger_acquire` now refuses an expired
+mandate, for every caller (migration `0013`, spec 04 §18.5, ADR-090), so a hijacked PEP no
+longer reaches expired mandates' pools; settlement of what was leased before expiry is
+unchanged. The default share stays at 25%: a 10% default would refuse the demo's own ৳75,000
+payments, so a mandate lowers its share instead (ADR-087, revisited). Not acted on, with
+reasons: pinning logins to pools (changes no figure in the demo; spec 11 §6), a cumulative
+per-token ceiling (per-agent allocation rows already bound an agent cumulatively), and fewer
+lease renewals (no request waits on them).
+
+**BC-06 is done (2026-12-04).** Every record is signed by the PEP that wrote it, with a key
+bound to that PEP's database login. The audit service seals the chain into signed RFC 9162
+Merkle checkpoints and signs every approval (spec 12, ADR-091, migration `0014`).
+`/custody/{decision}` exports a payment's whole custody as one file, verifies it, and draws it
+from the person to the trust anchor. `scripts/verify_custody.py` checks the same file with the
+audit public key and no database, and `make demo-custody` changes one byte and shows the
+verifier name the signature that broke. Two attacks the hash chain missed are now caught: a
+hijacked PEP writing a record in a neighbour's name, and an owner rewriting the chain with
+every hash recomputed (`verify_audit_chain.py --audit-key`). Cost: the drain task does 179 µs
+of work per record instead of 145 µs, none of it on the request path.
+
+**BC-07 is done (2026-12-04).** A payee that came out of an untrusted document, and that nothing
+trusted in the task vouches for, escalates with `TAINTED_ARGUMENT`, and the record names the
+read it came from (spec 13, ADR-092, migration `0015`). The PEP indexes what it serves on
+routes declared `untrusted` or `trusted`, as digests, before the agent holds the whole
+response, and shares them across PEPs through Redis. An approval now pins the payee it
+approved into the elevated token, so it pays that payee and no other
+(`PINNED_ARGUMENT_MISMATCH`), which closes a gap that had nothing to do with taint: approving
+৳75,000 to one account used to approve it to any. `make demo-taint` runs the beat on the stack;
+the identity tree joins reader to payer with an orange edge. Measured (`make bench-taint`):
+6 of 8 injected forms escalated, the 2 missed being ones the model has to compute; 1 of 4
+honest payments escalated, against 4 of 4 for the lineage design it replaced.
 
 | Ticket | State |
 |---|---|
-| **T-057** Demo scenario scripting | **Partly done.** `make demo-seed` (paced 138-call scenario over a 14-agent tree, one refusal per enforcement layer), `make demo-conc` (three-PEP sibling race), `make demo-tamper` / `demo-untamper`, `make demo-reset`; `make demo-seed` ends on the escalation the agent completes itself (APICTA-03) and `make demo-agent` runs a live LLM agent into a prompt injection (APICTA-05). `make demo-mcp` runs the refusal ladder over MCP (APICTA-06). Beat 1 shows the task's intent hash on `/run`. Not met: `PLAN.md`'s "all 8 beats scripted, each individually runnable" — beat 6 (goal drift) cannot be shown as written today (`MASTER.md` §7.8): it needs the opt-in Ollama embedding model and a route with drift on, and no `make demo-drift` exists yet |
-| **T-058** Failure drills | Not started. `DEMO.md` §2 lists F-1…F-7. F-1/F-2 now have a real recovery: the offline template compiler (T-031) |
+| **T-057** Demo scenario scripting | **Superseded by BC-08.** `DEMO.md` runs nine beats, each one command or one page: `demo-seed`, `demo-agent`, `demo-conc`, `demo-taint`, `demo-hijack`, `demo-custody`, `demo-mcp`, plus `/run`, `/policy` and the tree's revoke. Goal drift is not a beat: it needs the opt-in Ollama model and a route with drift on, and no `make demo-drift` exists (`MASTER.md` §7.8) |
+| **T-058** Failure drills | **Superseded by BC-08.** `DEMO.md` §3 has F-1…F-13 with recoveries, including the BC-07 and BC-06 beats. Rehearsing them is the presenters' job; the checklist is `DEMO.md` §6 |
 | **T-059** Submission package | Not started. `PLAN.md` §19 |
 | **T-061** OSS release (reduced) | Public repo, README, demo video. Whether the repo goes public is a team decision |
 
-### Deferred — 8 tickets
+### Deferred — 7 tickets
 
 Each has a resumption trigger, recorded in `PLAN.md` §21.
 
 | Ticket | Why | Resumption trigger |
 |---|---|---|
 | T-010 | Token reference for oversized chains. **Measured unreachable**: at `max_depth = 8` a token is 4,892 base64 chars — 60% of the 8 KB limit (ADR-006) | `max_depth` above ~16 |
-| T-015 | Adaptive lease sizing. Fixed leases behave identically for the demo; the algorithm is specified in spec 04 §12. Also where gap 8's `max_fraction` clamp belongs | Production traffic with variable rate |
 | T-034 | Drift dataset — 2,000+ labelled pairs, weeks of human labelling | Research phase |
 | T-035 | Calibrated drift classifier | After T-034 |
 | T-041 | MCP streamable-HTTP gateway: `initialize`, scope-filtered `tools/list`, SSE. The HTTP PEP proves the pipeline; MCP is the adoption path | Adoption push |
@@ -92,7 +167,6 @@ claim; `MASTER.md` §8 has the talk-track version.
 | "One URL change to install" (MCP gateway) | MCP `tools/call` over HTTP runs the same ten steps and is decided as REST is (APICTA-06; `make demo-mcp` checks every refusal layer against REST). But only `tools/call` is mapped: a stock MCP client's `initialize` is refused as unmapped (the SDK's `Client` sends it first — read from `mcp` 2.3.0), there is no scope-filtered `tools/list`, and SSE is forwarded uninspected. A raw JSON-RPC client works; an off-the-shelf one does not, yet | T-041 |
 | Drift detection | Rule-based v0, three of six features, opt-in Ollama profile, NFR-9 never measured. Every demo route has drift `off` | — |
 | "mTLS in place; SPIFFE deferred" (`PLAN.md` T-044) | No TLS between any services | — |
-| "Periodic checkpoints signed by the audit service key" (`PLAN.md` §6.8) | No checkpoints, no signatures | — |
 | "Full OpenAPI is generated and committed to `docs/openapi/`" (`PLAN.md` §8) | The directory does not exist | — |
 | "Model-checked" (spec 04 header) | 400 random interleavings in a scratchpad script that was never committed | — |
 | Roles are attested | A static JSON map read at boot | 28 |
@@ -115,7 +189,6 @@ findings in `JOURNAL.md`'s appendix; a number is never reused.
 | 21 | **A partitioned PEP cannot shut down, and a timeout does not bound it.** `LeasePool.aclose()` drains in-flight top-ups and then `RELEASE`s, both of which need the ledger. Worse, `asyncio.wait_for` around it does not help: the cancellation lands inside SQLAlchemy's greenlet bridge while asyncpg is blocked on the dead socket, and the driver's own rollback/close needs that socket — measured stuck for 5 minutes against a 5 s bound | Availability on restart, not correctness: the stranded lease is bounded by TTL + S (CH-3) and the control plane's reaper (every TTL/4 since gap 27 closed) reclaims it. An orchestrator's `SIGTERM` grace period also elapses and the PEP is killed anyway, turning a graceful shutdown into CH-3 | Pinned by CH-4's `test_a_partitioned_pep_cannot_shut_down_gracefully`. A fix needs a release path that can abandon its connection |
 | 1 | **TM-22's PEP-side half is open.** TM-19 and TM-20 closed in T-051, TM-21 in T-014, TM-22's reaper side in T-013. Nothing refuses a lease to a PEP whose clock is skewed beyond `S` (`threat-model.md` §5.6), and spec 04's open question 1 is still open | Overspend within the excess-skew window | CH-7, not yet built; `research/lease-plan.md` GAP-C |
 | 6 | **A1 re-verification is manual.** The security rests on biscuit scoping block facts; nothing fails if a library upgrade changes it | Silent collapse of INV-1 on a dependency bump | Partly covered: `tests/security/test_datalog_labels.py` shows an injected `admin(true)` block fact is invisible to the authorizer. Nothing injects `operation`, `scope`, `requested` or `current_depth` — see §6.1 |
-| 8 | **`ACQUIRE` does not clamp by `max_fraction`.** Spec 04 §4.1's clamp is mathematically incompatible with T-013's own acceptance test, applied to a fixed caller-`requested` amount (ADR-015, measured) | No single-PEP-crash blast-radius bound beyond `ttl` — a PEP can be granted more than a quarter of the pool in one `ACQUIRE` | T-015 (adaptive lease sizing, deferred) — that's where the formula actually applies |
 | 14 | **Coverage is reported but never gated.** No `fail_under` in `pyproject.toml`, and CI's `quality` job uploads `coverage.xml` without asserting on it. This page claimed 100% across four packages while the tree measured 98% | The "core stays at 100%" rule is discipline, not a check. It has already slipped once — `agentiam-core` dropped to 96% during T-033 and was caught by hand, not by CI | One line in `[tool.coverage.report]`, plus a per-package floor for `agentiam-core` |
 | 4 | **`mutmut` not yet run.** T-009 asks for ≤10% surviving mutants on `attenuation.py` and `caveats.py` | Coverage says the lines run; mutation says the assertions bite. Untested claim | One run; `evidence-pack.html` states it has not happened |
 | 10 | **`tests/integration/test_budget_schema.py` duplicates `conftest.py`'s fixtures.** T-012 predates the shared conftest; noted in its header and left alone | Two copies of the container and migration fixtures drift apart | Same cleanup as §4.3 |
@@ -124,7 +197,6 @@ findings in `JOURNAL.md`'s appendix; a number is never reused.
 | 39 | **The overview's enforcement radar shows placeholder data as live.** `overview.html:362–379` reads `d.action`/`d.resource` (absent; the API sends `scope`/`tool_id`), prints the literal `sub-ms`, and `GET /v1/decisions?limit=3` returns the oldest records, not the newest. Found by the 2026-10-18 browser pass | The first page a judge sees misstates what the PEP decided and how fast. Measured: the three rows shown were seq 1–3, recorded at 23.6, 4.4 and 5.0 ms | Read `scope`, `tool_id`, `latency_us`; fetch the newest (the decisions stream's last rows) |
 | 40 | **The overview's three ✓ guarantees are static** (`overview.html:134–136`) | A ✓ beside "Hash Chained Audit" while the chain is broken is a claim the page cannot back | Drive each from `/readyz`, the invariant sweep and `verify_chain`, as the invariant lamp already is |
 | 41 | **The escalation queue goes stale after an approve.** The server records it (`200`, gone from `GET /v1/escalations`), but the list keeps it as PENDING beside an empty detail pane until a reload | On stage, the CFO's approval looks as if it did nothing | Re-render the list after a successful approve or deny |
-| 42 | **`/run` displays the declared ceiling, not the effective one.** A child spawned at ৳9,000 under a ৳5,000 parent is accepted without a warning and listed at ৳9,000; the token still enforces ৳5,000 (a ৳6,000 payment was refused `BUDGET_EXHAUSTED_CAVEAT`) and the identity tree shows 5,000. Spawning also gives no confirmation — the banner keeps the previous call | Two pages disagree about one agent's limit; a judge reading `/run` is told a number the system will never honour | Pass `ancestor_caveats` to `attenuate()` so a widening is refused at spawn (its own docstring's remedy), or display the effective ceiling |
 | 43 | **`/run`'s Role field has no effect on authorization.** Roles come from the role map by delegation path (ADR-069), so only seeded names (`agt-payer`, `agt-treasury`, …) are senior: a judge's agent named anything else is refused `POLICY_DENIED` on every payment whatever "Role" says | Beat 4 handed to a judge fails confusingly unless they name the agent `agt-payer` | Say so on the form, or let `/run` record organization-asserted roles for the agents it mints (gap 28's direction) |
 | 44 | **The offline compiler's approval shape can never be activated against the corpus.** "Payments over N need approval" passes its own three tests and fails 5 of 51 corpus cases (`beat4_payment_at_ceiling`, …) at ৳40,000 and ৳60,000 alike, so activation is refused. `DEMO.md` F-1 named it as a rehearsed sentence (corrected 2026-10-18) | One of the six "demo shapes" is not demonstrable end to end; "Quarantine agent agt-payer" is | Decide whether the corpus cases or the template are wrong — they disagree about whether an approval requirement may apply to an at-ceiling payment |
 | 45 | **Cosmetic, from the browser pass.** Identity-tree labels overlap on nearby nodes and the root shows the principal id; the decision drawer renders "@block 2block 2's"; the `/run` task card lacks the panels' box styling; the Cedar editor's `v3.2` label does not match the bundle serial | Polish before stage | One pass over the console CSS and labels |

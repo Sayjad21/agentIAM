@@ -20,6 +20,40 @@
     }
     .equation b { color: var(--text-2); font-weight: 500; }
     .equation .eq { color: var(--text-4); }
+
+    /* BC-03: each PEP login against its share. The track's right edge *is* the share — the
+       line a hijacked PEP cannot draw past — so it is drawn as a hard rule, not a fade. */
+    .shares { margin-top: 0.8rem; display: grid; gap: 0.45rem; }
+    .shares-head { font-size: 0.74rem; color: var(--text-3); }
+    .share-row {
+        display: grid;
+        grid-template-columns: minmax(8rem, 12rem) 1fr;
+        gap: 0.75rem;
+        align-items: center;
+        font-size: 0.78rem;
+    }
+    .share-who { font-family: var(--font-mono); color: var(--text-2); overflow-wrap: anywhere; }
+    .share-track {
+        position: relative;
+        height: 10px;
+        background: var(--line-soft);
+        border-right: 2px solid var(--escalate);
+        border-radius: 2px 0 0 2px;
+    }
+    .share-drawn { position: absolute; inset: 0 auto 0 0; background: #38BDF8; }
+    .share-lease {
+        position: absolute;
+        top: -3px;
+        bottom: -3px;
+        width: 2px;
+        background: var(--text);
+    }
+    .share-text {
+        grid-column: 2;
+        font-size: 0.72rem;
+        color: var(--text-3);
+        font-variant-numeric: tabular-nums;
+    }
 </style>
 {% endblock %}
 
@@ -110,10 +144,10 @@ function renderPool(g) {
     const legend = document.createElement("div");
     legend.className = "legend";
     legend.append(
-        legendKey("var(--level-1)", "committed " + amount(g, g.committed)),
-        legendKey("var(--level-2)", "leased " + amount(g, g.leased)),
-        legendKey("var(--level-3)", "allocated " + amount(g, g.allocated)),
-        legendKey("var(--level-track)", "available " + amount(g, g.available)),
+        legendKey("#0284C7", "committed " + amount(g, g.committed)),
+        legendKey("#38BDF8", "leased " + amount(g, g.leased)),
+        legendKey("#94A3B8", "allocated " + amount(g, g.allocated)),
+        legendKey("var(--surface-subtle)", "available " + amount(g, g.available)),
     );
     const leases = document.createElement("span");
     leases.textContent = g.active_leases + " active lease(s), " + pct(g.lease_utilization) + " of held spent";
@@ -129,7 +163,66 @@ function renderPool(g) {
       + " <span class='eq'>=</span> <b>" + fmt(g.total) + "</b>";
     card.appendChild(eq);
 
+    const shares = renderShares(g);
+    if (shares) card.appendChild(shares);
+
     return card;
+}
+
+function windowText(seconds) {
+    if (seconds % 3600 === 0) return seconds === 3600 ? "hour" : (seconds / 3600) + " hours";
+    if (seconds % 60 === 0) return seconds === 60 ? "minute" : (seconds / 60) + " minutes";
+    return seconds + " s";
+}
+
+// Spec 04 §18.3: one row per database login that drew from this pool in the window. The
+// fill is what it has drawn; the bar ends at its share; the tick is the lease it holds now.
+function renderShares(g) {
+    if (!g.logins || !g.logins.length) return null;
+    const box = document.createElement("div");
+    box.className = "shares";
+    const head = document.createElement("div");
+    head.className = "shares-head";
+    head.textContent = "Each PEP login's share: at most " + amount(g, g.share)
+        + " drawn per " + windowText(g.share_window_seconds)
+        + ", enforced by the ledger whatever the PEP asks";
+    box.appendChild(head);
+
+    const share = Number(g.share);
+    for (const login of g.logins) {
+        const row = document.createElement("div");
+        row.className = "share-row";
+        const who = document.createElement("span");
+        who.className = "share-who";
+        who.textContent = login.holder + (login.pep_ids.length ? " (" + login.pep_ids.join(", ") + ")" : "");
+        const track = document.createElement("div");
+        track.className = "share-track";
+        track.setAttribute("role", "img");
+        if (!login.exempt && share > 0) {
+            const drawn = document.createElement("div");
+            drawn.className = "share-drawn";
+            drawn.style.width = Math.min(100, (Number(login.drawn) / share) * 100) + "%";
+            track.appendChild(drawn);
+            if (Number(login.lease_size) > 0) {
+                const tick = document.createElement("div");
+                tick.className = "share-lease";
+                tick.style.left = Math.min(100, (Number(login.lease_size) / share) * 100) + "%";
+                tick.title = "current lease " + amount(g, login.lease_size);
+                track.appendChild(tick);
+            }
+        }
+        const text = document.createElement("div");
+        text.className = "share-text";
+        text.textContent = login.exempt
+            ? "schema owner: not capped (it can write the ledger directly)"
+            : "drawn " + amount(g, login.drawn) + " of " + amount(g, g.share)
+              + " · holds " + amount(g, login.holding)
+              + " · current lease " + amount(g, login.lease_size);
+        track.setAttribute("aria-label", text.textContent);
+        row.append(who, track, text);
+        box.appendChild(row);
+    }
+    return box;
 }
 
 async function refresh() {

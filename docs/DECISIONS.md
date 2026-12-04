@@ -492,7 +492,7 @@ ticket that implements the operations that would otherwise leave the guard untes
 ## ADR-015 — `ACQUIRE` does not apply the `max_fraction` clamp
 
 **Date:** 2026-08-15
-**Status:** accepted
+**Status:** accepted; superseded in part by ADR-087 — `ACQUIRE` now caps what a login draws per window, not what one grant is
 **Affects:** `docs/specs/04-lease-protocol.md` §4.1, §12, T-013, T-015
 
 **Context:** Spec 04 §4.1's pseudocode computes `grant := min(requested, available,
@@ -5159,3 +5159,501 @@ mapping the amount without `:number` extracted text, which the pipeline never pr
 - A body-mapped route now buffers a non-JSON body it used to stream. The existing
   `max_extract_body_bytes` cap applies, though the gateway still reads the whole body before
   that check, as it always has for JSON bodies (pre-existing, not changed here).
+
+---
+
+## ADR-085 — The ledger's guards run inside Postgres, and a PEP is a database login
+
+**Status:** accepted · **Ticket:** BC-01 · **Closes:** `research/lease-plan.md` GAP-A ·
+**Supersedes:** `research/decisions.md` RD-2's grant list · **Spec:** 04 §18
+
+### Context
+
+Every PEP connected to Postgres as `agentiam`, the schema owner and, in the Postgres image, a
+superuser. Spec 04 §6's safety argument holds for a PEP that follows the protocol; a compromised
+PEP did not have to. RD-2 (2026-09-27) planned column-level grants for a shared PEP role:
+`UPDATE (leased, committed)` on `budgets`, `INSERT` on `leases`, `UPDATE (settled, state)` on
+`leases`. Reading the ledger against that plan finds it does not deliver the bound it was for:
+
+1. **Erase spend.** `UPDATE budgets SET committed = 0` is inside the grant and satisfies
+   `ck_budgets_invariant`. The honest PEPs then spend the whole budget again: unbounded.
+2. **Fabricate a lease.** `INSERT INTO leases (granted = 10^9, …)` without touching
+   `budgets.leased`, then settle against it until the `CHECK` stops it.
+3. **Release a neighbour.** One role for every PEP lets one release another's live lease. The
+   victim keeps spending locally; its settlements are refused as late commits (G3) and the money
+   is back in the pool: overspend up to that lease.
+
+Column grants cannot express "`committed` may only grow by what a lease you hold had
+outstanding". A function can.
+
+### Decision
+
+- `ACQUIRE`, `RELEASE` and `LEDGER_COMMIT` become `SECURITY DEFINER` functions owned by the
+  schema owner, with `search_path` pinned and `EXECUTE` revoked from `PUBLIC`. A group role
+  `agentiam_pep` gets `EXECUTE` on those three and no write on the ledger tables.
+- `leases.holder` records `session_user` at `ACQUIRE`; release and settle refuse a lease another
+  non-owner login holds. One login per PEP instance, provisioned by
+  `scripts/provision_db_roles.py` after migrations.
+- `ACQUIRE` refuses a `ttl` outside `(0, 1 hour]` and a caller clock more than `S` ahead of the
+  ledger's, so a held slice is bounded in time.
+- Audit: `INSERT` and `SELECT (decision_id)` on `audit_records`; `SELECT` and `UPDATE (last_seq,
+  last_hash)` on `audit_chain_head`, seeded by the migration so the PEP never inserts it.
+  Escalations: `INSERT` under a row-level-security policy that admits only a pending row with no
+  grant or resolution; `SELECT` on every column except `grant`.
+- `agentiam_controlplane.db.ledger` keeps its signatures and calls the functions. The control
+  plane and tests still connect as the owner, so one implementation serves every caller.
+
+**Rejected:** a separate ledger service over HTTP/gRPC. It is the architecturally clean answer
+and a new process to deploy, secure and keep available; Postgres already authenticates logins,
+runs transactions and enforces grants. The functions are that service's API, without the hop.
+
+### Costs, stated
+
+- The guards now live in PL/pgSQL as well as in the spec: one implementation, but in a second
+  language. The existing integration, property and chaos suites run against it unchanged.
+- A PEP whose clock runs more than 5 s ahead of the ledger is refused leases and fails closed.
+  Compose and k3s pods share the host's clock; a real deployment needs NTP, which spec 04 §9
+  already assumed.
+- Replicas that share one login are one trust unit: they can release each other's leases.
+  `deploy/k3s/` runs the PEP as one login per Deployment and says so.
+- Not closed: a compromised PEP can still call its upstream directly with the tool's
+  credentials (spec 04 §18.2). Confidentiality of what it can `SELECT` is not claimed.
+
+---
+
+## ADR-086 — A spawn is checked against the whole chain, and the console shows who narrowed what
+
+**Status:** accepted · **Ticket:** BC-02 · **Closes:** `STATUS.md` gap 42 · **Spec:** 03 §3.4
+
+### Context
+
+`attenuate()` checks a proposed child against the authority block's grant, and against
+`ancestor_caveats` only if the caller passes them. The console's `TaskRegistry.spawn_agent` did
+not. A ৳9,000 child under a ৳5,000 parent was compared with the task's ৳500,000, accepted, and
+listed on `/run` at ৳9,000, while the biscuit chain enforced ৳5,000. The token was right; the
+page was wrong. Nothing on any page said which ancestor had set a limit.
+
+### Decision
+
+- `agentiam_core.authority.authority_chain(token)` folds the chain one block at a time: what each
+  hop declared, what the chain held after it, the scopes it removed, and for each budget
+  dimension the earliest hop whose ceiling binds. Its last hop equals `effective_authority()`.
+- `find_widenings(chain, scopes=, ceilings=)` lists **every** way a proposed child exceeds the
+  chain, each with the hop responsible. The console refuses the spawn with those reasons
+  (*"a ceiling of ৳9,000 is above ৳5,000, set by agt-payer"*). It then passes the parent's
+  caveats to `attenuate()` as `ancestor_caveats`, so the core check covers the chain as well.
+- `/run` shows each agent's **effective** ceiling and its chain, read back off the minted token,
+  and confirms a spawn. The identity-tree panel shows the chain from the ancestors' own decision
+  records, located by `token_chain_ids` prefix.
+
+### Rejected
+
+- **Have the PEP record the per-hop chain on every decision.** The panel would then show what
+  each block *declared* as well as what it held. But it is a third parse of the token on the
+  request path, about 150–230 µs at depth 3, against a per-request budget that counts two
+  (`ChainIdentity`'s docstring). `/run` holds the tokens and shows declared values. The tree
+  shows held values, which needs no PEP change.
+- **Clamp a widening silently and mint.** The token would be correct, but the operator would
+  have asked for one thing and got another without being told. Refusing names the limit and
+  who set it.
+
+### Costs, stated
+
+- The tree's chain covers only ancestors with records. One that delegated and never called is
+  shown as unobserved, not guessed at.
+- `agent_id` and `role` on a hop are the delegating parent's labels (spec 01 §6.1). They name
+  hops for display and authorize nothing.
+
+---
+
+## ADR-087 — The ledger caps what one login draws per window, not what one grant is
+
+**Status:** accepted; amended by ADR-088 — the slice applies to every pool on the ledger, not
+only those the PEP serves · **Ticket:** BC-03 · **Closes:** `STATUS.md` gap 8 (with T-015's
+sizing) · **Spec:** 04 §12, §18.3
+
+### Context
+
+BC-01 confined a PEP to its own leases, but `ledger_acquire` still granted
+`min(requested, available)`. A compromised login could keep acquiring until the pool was empty.
+So "a hijacked PEP loses at most one slice" was not yet a fixed number. Spec 04 §12's formula
+put `max_fraction × available` in the PEP's sizing, where a compromised PEP would skip it, and
+it bounds one grant rather than a login. Three caps were considered against an attacker who
+repeats `ACQUIRE`, and one who cycles acquire → settle → release → acquire:
+
+| Cap on | Repeated acquire | Cycling | Legitimate PEP |
+|---|---|---|---|
+| each grant, `max_fraction × available` | not bounded (Zeno: each takes a fraction of the rest) | not bounded | unaffected |
+| what a login **holds** | bounded | not bounded: settling frees room | unaffected |
+| what a login **draws** in a window | bounded | bounded | held to `max_fraction × total` per window |
+
+### Decision
+
+- `budgets.max_fraction` (default 0.25) and `budgets.share_window` (default 1 hour), set by
+  the owner. A PEP cannot write `budgets`, so it cannot change them.
+- `leases.closed_at`, stamped by `ledger_retire` from the ledger's clock when a lease leaves
+  `active`.
+- `ledger_acquire`, for a login that is not the owner or a superuser, grants
+  `min(requested, available, max_fraction × total − draw)`, where `draw` is the login's
+  active leases at `granted` plus its leases closed within the window at `settled`. A login
+  with no room gets `capped`, distinct from `unavailable`.
+- The PEP treats `capped` as a retryable `LEASE_UNAVAILABLE` and does not mark the mandate
+  exhausted.
+
+What it buys, proved in spec 04 §18.3: what a login holds at any instant, and what it commits
+in any window, are each at most `max_fraction × total`. A PEP cut off within one window draws
+at most one slice of each pool it serves.
+
+### Revisited after BC-05 (2026-12-04): the default stays at a quarter
+
+BC-05 (`docs/benchmarks/exposure.md`) measured the share against a static split. A 10% share
+loses less than the static split and refuses nothing on even and skewed demand. The 25%
+default loses more in the first hour on every profile (25% against 15–22%) and refuses less
+under a burst. The default is **kept at 0.25**: a capped PEP cannot pass a single payment
+larger than its share, and the demo's mandates pay up to ৳75,000 under ceilings up to
+৳200,000 on a ৳500,000 pool, which a 10% share (৳50,000) would refuse. The guidance, in spec 04
+§12: set each mandate's `max_fraction` to the smallest share that still covers its largest
+single payment, and lower it where demand is steady.
+
+### Rejected
+
+- **Cap each grant** (the old §12 formula). Repeated acquires take a fraction of what is left
+  each time, and so take everything.
+- **Cap what a login holds.** It bounds stranded budget, but settling frees room, so a
+  compromised PEP can drain the pool one slice at a time.
+- **A per-PEP static allocation** (the demarcation protocol). Bounded, but it strands each
+  PEP's unused allocation, and sibling PEPs can no longer share one pool (spec 04 §13). BC-05
+  measures it as a baseline.
+- **Count the window on the caller's `now`.** A caller that back-dates `now` would age its own
+  leases out of the window.
+
+### Costs, stated
+
+- A legitimate PEP is held to `max_fraction × total` per `share_window`. That is the same rate
+  that bounds a compromised one, and the bound cannot be had without it.
+- A single payment larger than `max_fraction × total` cannot pass through a capped PEP. The
+  operator sets `max_fraction` per mandate. `make demo-conc` sets 1, because it shows the
+  sibling race (INV-5) and a capped PEP would change what its burst measures.
+- One more indexed `SUM` over the login's leases, under the budget row lock, on each `ACQUIRE`.
+  `ACQUIRE` is off the request path, as before.
+- The owner and superusers are not capped. They can write `budgets` directly, so a cap on them
+  would bound nothing.
+
+---
+
+## ADR-088 — Exposure is a bound computed from rules already enforced, not an estimate
+
+**Status:** accepted · **Ticket:** BC-04 · **Spec:** 11
+
+### Context
+
+Nothing in AgentIAM could say, before a call is made, how much would be lost if an agent or a PEP
+were taken over. The pieces that decide it already exist and are enforced: an agent's effective
+scopes (spec 03), which routes spend (spec 10), the pool (spec 04 §6), and since BC-03 the share
+each PEP login may draw (§18.3). What was missing is putting them together as a number with a
+reason.
+
+Two readings of the existing data are wrong and were nearly used. An agent's `spend_bdt` ceiling
+looks like its exposure, and is not: `BudgetCeiling` caps each call, so a ৳5,000 token can make
+any number of ৳5,000 calls. And spec 04 §18.3's "one slice of each pool it serves" understates a
+hijacked PEP: `ledger_acquire` takes any mandate id, so its login can draw from every pool.
+
+### Decision
+
+- `agentiam_core.exposure` computes, from plain facts, a graph (agents, tools, pools, PEP logins)
+  and each node's worst case, with the rule that binds it and the assumptions it rests on.
+  Pure: the control plane reads Postgres and the route table and passes facts in.
+- An agent is worth **0** if no scope it holds routes to a spending tool, and so is its whole
+  subtree (INV-1). Otherwise its bound is the pool's unspent balance, tightened by the rate the
+  PEP logins' shares allow before its token expires (spec 11 §3, with the proof).
+- A PEP login is bounded **in the books** by, for every `spend_bdt` row, what it holds plus what
+  is left of its share; and by one share per row per window it stays undetected. Its direct
+  calls to spending tools are drawn as **unbounded** edges, not omitted.
+- `GET /v1/exposure/{task_id}` serves it; the identity tree overlays it; `make demo-hijack`
+  prints the prediction for the attacked pool, then measures the attacker reaching it.
+- The control plane reads the PEPs' route table from `AGENTIAM_CONTROLPLANE_ROUTES_PATH`.
+  Without it every scope counts as spending, which over-states and never under-states.
+
+### Rejected
+
+- **A graph database.** The graph is tens of nodes, rebuilt per request from four queries.
+  Excluded by the sprint as well.
+- **Estimating loss by simulation** (sample attacker strategies, report the worst seen). It
+  reports what was tried, not what is possible. Each figure here is proved, and the demo's
+  measurement checks one of them is tight.
+- **The ceiling as an agent's bound.** Per call, as above.
+- **Pinning each login to the pools it serves.** It would shrink a hijacked PEP's bound to its
+  own mandates; in the demo every PEP serves every mandate, so it changes no number shown. Left
+  open in spec 11 §6.
+
+### Costs, stated
+
+- The figures are only as current as the query: a lease taken a second later moves them.
+- Scopes come from `RecordedAuthority`, which is an upper bound on a token; a caveat the reader
+  did not parse makes the real exposure lower, never higher.
+- The rate bound assumes honest PEPs settle what they allow; a PEP crash mid-lease voids it for
+  that lease's unsettled amount, which spec 04 §11 refuses as a late commit.
+
+---
+
+## ADR-089 — The compromised-PEP experiment runs every design as a model over one trace, and checks AgentIAM's model against the real ledger
+
+**Status:** accepted · **Ticket:** BC-05 · **Closes:** `research/lease-plan.md` GAP-D for the
+budget path · **Output:** `docs/benchmarks/exposure.md`
+
+### Context
+
+Every budget number AgentIAM publishes is AgentIAM against AgentIAM, apart from APICTA-08's
+B1 latency row. The research claim (BC-01, BC-03, BC-04) is that a draw cap per login per
+window bounds what a compromised enforcement point can take **while the pool stays shared**.
+A claim of that shape needs the designs it replaces on the same workload, measured on the
+same quantities: what a compromised PEP takes, what honest traffic is refused, how many ledger
+round trips it costs, and what happens while the ledger is unreachable.
+
+Five of the six designs do not exist in this codebase, and building each into Postgres as a
+real service would mean writing five ledgers to measure one. Two quantities are decided by
+the allocation rule, not by timing: what an attacker takes, and which requests are refused.
+A model of each rule, driven by one seeded trace, measures both exactly. What it cannot
+claim is that the model *is* the system, so that is checked separately.
+
+### Decision
+
+- **One model per design, one trace for all.** `scripts/compromised_pep_model.py` implements
+  each design's allocation rule over a shared ledger state, in the units the ledger uses
+  (`Decimal`, 4 places). The designs:
+  - **B0**, no enforcement
+  - **B1**, a central check per call
+  - **B2**, a static split (the demarcation protocol; arXiv:2610.00349's escrow)
+  - **Doorman**, max-min fair-share leases refreshed on a period
+  - **B3**, AgentIAM's leases with no share
+  - **AgentIAM**, B3 with the BC-03 draw cap, swept over `max_fraction`
+
+  Workloads are seeded: four PEPs on one pool, with even, skewed and burst demand. Every
+  figure is a mean over seeds with its range.
+- **The attacker plays each design's best strategy, and is said to.** Each step it takes
+  everything its credentials can move: B1's whole balance, B2's slice, Doorman's whole
+  fair-share grant against an infinite stated want, and B3 and AgentIAM's drain (settle what
+  it holds, lease, settle, release, until refused). For AgentIAM the drain is proved to be the
+  maximum (spec 04 §18.3, spec 11 §4.2). For the others it takes everything the rule permits.
+  So each loss figure is that design's worst case, not one strategy's result.
+- **Every design gets BC-01's boundary.** Each baseline runs its rule inside the database under
+  the PEP's own login. Without that, every design's loss is unbounded (the PEP rewrites the
+  ceiling), and the comparison would measure the boundary, not the rule. B2 is also given
+  pinning (a login draws only from its own slice), which its exclusive escrow implies and
+  AgentIAM does not have (spec 11 §6).
+- **AgentIAM's model is checked against Postgres.** An integration test replays a trace through
+  the model's PEP logic twice: once on the model's ledger, once on the real `ledger_acquire`,
+  `ledger_commit_batch` and `ledger_release` as two PEP logins. It asserts that every request
+  gets the same decision, every grant the same amount, and the attacker the same take. The
+  replay runs inside one `share_window`, where the ledger's clock cannot change a decision.
+  Ageing out of the window is pinned by BC-03's own tests.
+
+### Rejected
+
+- **Real implementations of every baseline.** Five new ledgers in SQL, for quantities the rule
+  decides. The cost buys timing fidelity, which this experiment does not report.
+- **Measuring AgentIAM on the real path and the baselines in the model.** The trace would differ
+  between the two halves, and a reader could not tell the design's effect from the harness's.
+- **B3 adaptive as its own row.** Sizing does not change what a login may draw, so its loss is
+  B3's. Its cost was measured on the real path in `docs/benchmarks/lease-sizing.md`, where it
+  lost.
+- **Loss as a share of what was left when the attack began.** Every uncapped design would read
+  100%, whatever the honest traffic had spent, and no two rows would share a scale. Loss is
+  reported as a share of the pool's total.
+- **A model without lease expiry.** The first draft had none. It made leases look like they
+  cost a handful of round trips and kept paying through an outage. The deployed lease lives
+  60 s and is renewed past half its life, so the model does both, and Doorman's allowances get
+  the same lifetime.
+
+### Costs, stated
+
+- The model has no latency. Refusals a top-up in flight would cause are not counted. BC-03
+  measured them on the real path, and they are a sizing effect.
+- An outage is scored as the refusals it adds over the same requests without it, so a static
+  slice that ran dry is not counted as the outage's doing.
+- Settlement is instant in the model and batched in the system. Round trips count the
+  authorization path only (acquire, release, debit, refresh), and the experiment says so.
+- The workloads are synthetic. They are parameters, published with the results, not a claim
+  about any deployment.
+
+---
+
+## ADR-090 — `ACQUIRE` refuses a mandate past its expiry, for every caller
+
+**Status:** accepted · **Ticket:** follow-up to BC-04 · **Spec:** 04 §18.5, 11 §4.1 ·
+**Migration:** `0013`
+
+### Context
+
+BC-04 found that `ledger_acquire` takes any mandate id and never reads the mandate, so a
+hijacked PEP's login could lease from the pool of a mandate that had already expired. Every
+token issued under an expired mandate has expired with it, so nothing honest leases from one.
+The only caller the old behaviour served was an attacker.
+
+### Decision
+
+- `ledger_acquire` answers `expired` when `mandates.expires_at <= clock_timestamp()`, before
+  any share or availability check, for PEP logins and the owner alike. The ledger's clock
+  decides, as it does for the share window.
+- `LEDGER_COMMIT` and `RELEASE` are unchanged. A reservation made before expiry settles, and
+  its lease returns its remainder, so no honest in-flight payment is lost at the boundary.
+- The Python client raises `LeaseUnavailableError` for it, so the PEP treats the mandate as
+  spent; spec 11 draws an expired mandate's pool as *settles only*.
+
+### Rejected
+
+- **Pinning each login to the pools it serves.** It would bound a hijacked PEP to its own
+  mandates, but in the demo every PEP serves every mandate, so it changes no number shown. It
+  needs a per-pool allow-list the control plane keeps in step with deployment. It stays open
+  in spec 11 §6.
+- **Refusing settlement after expiry too.** A payment allowed a second before expiry would be
+  paid upstream and never recorded: the books would under-count real spend.
+
+### Costs, stated
+
+- A mandate whose expiry is set on a host clock ahead of the ledger's is refused a little
+  early, within the same skew the ledger already allows callers.
+
+## ADR-091 — Each PEP signs its records, the audit service seals them in signed Merkle checkpoints, and one file proves a payment's custody offline
+
+**Status:** accepted · **Ticket:** BC-06 · **Spec:** 12 (new), 08 §7 rows 2–4 ·
+**Migration:** `0014`
+
+### Context
+
+Spec 08's hash chain proves integrity to anyone who cannot write the database, and nothing to
+anyone who can. Since BC-01 every PEP has its own login with `INSERT` on `audit_records`, so a
+hijacked PEP can append a record claiming to be any PEP, and an owner credential can rewrite
+every `record_hash` so that `verify_chain` still passes. An auditor asking "who authorized this
+payment" has to be given database access and has to trust it. The research scope is bounding a
+compromised PEP. Its spending is bounded (BC-01 to BC-05). What it can write in the record is not.
+
+### Decision
+
+- **Every record is signed in the PEP process** with an Ed25519 key generated in memory at boot
+  and registered through `audit_register_key()`, a `SECURITY DEFINER` function that binds the
+  key to `session_user`. A `pep_id` belongs to the first login that registers it. The
+  signature covers the canonical stored body. It is computed in the drain task from the same
+  canonical bytes as the chain hash, so it costs 36 µs per record, off the request path.
+- **`writer` defaults to `session_user`** and is left out of the PEP's column grant, so inside
+  the database every row names the login that inserted it.
+- **A fourth key, the audit service key**, certifies each PEP key, seals the chain into
+  RFC 9162 Merkle checkpoints (every 60 s, and before every export), signs each approval in the
+  transaction that resolves it, and signs each bundle's manifest. Domain tags keep its
+  signatures from being reused across those purposes. Its public half is the auditor's only
+  trust anchor.
+- **A seal records what the chain holds and never judges validity**, so whoever can break the
+  chain cannot stop later history from being frozen.
+- **An approval is linked to the payment it funded by the elevated token's root revocation
+  id**, a value only the root key could have produced, instead of by time or agent name.
+- **`GET /v1/custody/{decision_id}` exports the task's custody** (records, key certificates,
+  checkpoints, Merkle proofs, approvals, signed manifest) as one JSON file.
+  `scripts/verify_custody.py` checks it with the public key alone, runs every check, and names
+  every failure. The console draws the same verification as a graph from the person to the
+  trust anchor, with a failed check as a red edge into the node it is about.
+
+### Rejected
+
+- **Signing in `decide()`.** It would put the signature on the request path for nothing. The
+  record is not durable until the drain task appends it anyway.
+- **Putting the signature inside the chain hash.** Every existing record would have to be
+  re-chained. A stripped signature is already caught: the record shows as unsigned and fails
+  check 4.
+- **A transparency log or external anchor (Trillian, Rekor, a public timestamp).** It would
+  close spec 12 §9 row 3, but it needs a new service and a new dependency, and the demo shows
+  nothing it adds. The exported bundle is itself an external copy for the records it covers.
+- **A graph database for the custody graph.** The graph is built from one bundle (tens of
+  nodes) by a pure function. Storing it would be a second copy that could disagree with the
+  chain it is derived from.
+- **Refusing to seal a chain that fails `verify_chain`.** That would let anyone who breaks the
+  chain stop all sealing after it.
+- **Reusing the root or policy key for the audit service.** A stolen policy key must not be a way
+  to forge the audit trail (spec 12 §2).
+
+### Costs, stated
+
+- The drain task does 179 µs of work per record instead of 145 µs. A seal of 10,000 records
+  takes 115 ms. Exporting a task costs about 10 ms per record in a 10,000-record checkpoint,
+  because each proof recomputes the range's subtrees (spec 12 §10).
+- A database writer can still fabricate records after the last seal, for at most one interval,
+  under a key they register themselves. Anyone holding both the database and the audit key can
+  forge everything (spec 12 §9).
+- Completeness of a bundle is attested by the manifest, not proved.
+- Records written before migration `0014` stay unsigned. They are reported as unsigned, never
+  as verified.
+
+---
+
+## ADR-092 — A sink value taken from untrusted content escalates, traced by value; an approval pins the value it approved
+
+**Status:** accepted · **Ticket:** BC-07 · **Spec:** 13 (new), 09 (step 6b, `DecisionRecord.taint`),
+10 (route members `taint` and `sinks`) · **Migration:** `0015`
+
+### Context
+
+APICTA-05 showed an injection refused because the agent that read it never held
+`payment:initiate`. Nothing covered the case where the content reaches an agent that does: a
+reader reads an invoice that says the vendor has changed banks, and a payer, which may pay,
+pays the account it names. Every check the PEP had passes. The PEP serves the invoice and
+decides the payment, but it never sees what the two agents say to each other.
+
+Separately, an approval re-minted a token that could pay the approved amount to any payee: the
+approver saw one payee and authorized every payee.
+
+### Decision
+
+- **Routes declare provenance.** `taint: "untrusted" | "trusted"` on a source route; `sinks:
+  [labels]` on a route whose arguments choose who receives money or data. Validated when the
+  table loads.
+- **The PEP indexes what it serves.** An allowed response on a source route is teed into a
+  per-task index of 8-byte BLAKE2b digests (leaves, tokens, and for untrusted content every
+  6-character window of its letters and digits), before the last chunk is released. No text is
+  kept. An untrusted response it cannot read (encoded, over 256 KiB, not text) makes the task's
+  sinks unknown.
+- **A sink value carried by an untrusted response and vouched for by no trusted one escalates**
+  with `TAINTED_ARGUMENT`; an unreadable untrusted read, or stale shared state, escalates with
+  `TAINT_UNKNOWN`. Escalate, not deny: an honest change of bank looks the same, and a person
+  sees where the value came from. The step runs after every deny check (`decide()` step 6b) and
+  only on sink routes, as an in-memory lookup.
+- **The record carries provenance, never the value**: `DecisionRecord.taint` names the
+  argument, the read's decision id, its agent and its tool.
+- **The approval pins the value.** The escalation stores the request's sink arguments
+  (`escalations.pinned_args`); the elevated token's authority block carries `pinned_arg` facts;
+  `decide()` refuses a request under that token whose argument differs
+  (`PINNED_ARGUMENT_MISMATCH`), and the pin vouches for the value it names. Only the authority
+  block is read, because a holder can append facts to its own token.
+- **PEPs share reads through Redis**, in revocation's shape: a hash per task (24 h TTL), a
+  pub/sub channel, a boot load and a 15 s backstop pull. Past 60 s without a successful pull, a
+  sink escalates.
+- **The console draws it**: `GET /v1/taint/{task}` and an overlay on the identity tree that
+  joins reader to payer with an edge the delegation tree does not have.
+
+### Rejected
+
+- **Lineage** (escalate every payment in a task that read untrusted content): measured, it
+  escalates all 4 honest payments along with all 8 injected forms. That is approval-for-every-
+  payment under another name.
+- **A payee allow-list**: needs a curated list kept in step with the vendor master, escalates a
+  payee the principal named in the task, and cannot say why a payee is suspect.
+- **Reading the agents' conversation**: the PEP does not see it, and putting it in the path would
+  make the PEP a different product.
+- **Storing text for matching**: digests are enough for every match the spec makes, and the
+  record and Redis stay free of document content.
+- **Denying instead of escalating**: it would refuse every honest bank change with no way
+  through.
+
+### Costs, stated
+
+- Provenance misses a value the model computes (base64, reversed): 6 of 8 forms caught. The pin
+  still binds what a person approves.
+- Indexing costs about 0.8 ms for a 1 KB untrusted response and 12 ms for 18 KB, on the response
+  path of declared source routes only; a check costs about 64 µs on sink routes only. The shared
+  copy is about 5 to 7 times the response (`docs/benchmarks/taint.md`).
+- An invoice naming the vendor's real account escalates when nobody in the task read the vendor
+  master (1 of 4 honest cases).
+- Delivery latency between PEPs, and a PEP cut off from Redis while the others are not, are
+  windows stated in spec 13 §7 and §9, not closed.
+- An approval for a payee that cannot be written as a Datalog string is refused (400), because
+  the pin cannot be minted.
+
+---

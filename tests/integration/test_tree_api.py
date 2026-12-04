@@ -171,3 +171,50 @@ async def test_sse_stream_sends_snapshot_then_heartbeat(
     # though it will hang, we can just do a normal get and it might timeout
     # or block). Let's just assert the app has the route.
     pass
+
+
+async def test_the_panel_names_who_narrowed_the_agent(
+    app_client: AsyncClient, migrated_engine: AsyncEngine
+) -> None:
+    """BC-02: ৳500,000 (task) → ৳75,000 (procurement) → ৳5,000 (agt-payer), from records.
+
+    Each hop is read off that ancestor's own newest record, found by the prefix of this
+    agent's `token_chain_ids`; the last one sets the limit. Through the real JSONB query.
+    """
+    task_id = uuid.uuid4()
+    now = datetime.now(UTC)
+    hops = (
+        (["b0"], "agt-depth-0", 0, "500000"),
+        (["b0", "b1"], "procurement", 1, "75000"),
+        (["b0", "b1", "b2"], "agt-payer", 2, "5000"),
+    )
+    async with make_session_factory(migrated_engine)() as session:
+        for seq, (chain, agent, depth, spend) in enumerate(hops, start=1):
+            session.add(
+                AuditRecordRow(
+                    seq=seq,
+                    decision_id=uuid.uuid4(),
+                    record={
+                        "task_id": str(task_id),
+                        "agent_id": agent,
+                        "depth": depth,
+                        "token_chain_ids": chain,
+                        "principal_id": "kc:farhana",
+                        "authority": {"ceilings": {"spend_bdt": spend}},
+                    },
+                    # Only the genesis record may have no predecessor (spec 08).
+                    prev_hash=None if seq == 1 else "hash",
+                    record_hash="hash",
+                    created_at=now,
+                )
+            )
+        await session.commit()
+
+    resp = await app_client.get(f"/v1/tree/{task_id}/blocks/agt-payer")
+    assert resp.status_code == 200
+    chain = resp.json()["authority"]["chain"]
+    assert [(h["agent_id"], h["ceiling"], h["binding"]) for h in chain] == [
+        ("agt-depth-0", "500000", False),
+        ("procurement", "75000", False),
+        ("agt-payer", "5000", True),
+    ]

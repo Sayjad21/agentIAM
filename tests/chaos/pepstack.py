@@ -40,7 +40,7 @@ from agentiam_controlplane.db.ledger import acquire, release
 from agentiam_controlplane.db.mandates import ensure_row
 from agentiam_controlplane.db.models import BudgetRow
 from agentiam_controlplane.db.settlement_sink import LedgerSettlementSink
-from agentiam_controlplane.errors import LeaseUnavailableError
+from agentiam_controlplane.errors import LeaseCappedError, LeaseUnavailableError
 from agentiam_core.hashing import hash_object
 from agentiam_core.models import Budget, BudgetDimension, Mandate
 from agentiam_core.tokens import RootKeySet, generate_keypair, mint_root
@@ -49,6 +49,7 @@ from agentiam_pep.app import create_app
 from agentiam_pep.config import PepSettings
 from agentiam_pep.drift import RuleBasedDriftOracle
 from agentiam_pep.emitter import DecisionEmitter, EmitterSettings
+from agentiam_pep.errors import ShareCappedError
 from agentiam_pep.extractor import RouteTable
 from agentiam_pep.pipeline import Pipeline, PipelineSettings
 from agentiam_pep.policy import AgentPrincipal, CedarEngine, PolicyBundle, ToolFacts
@@ -215,6 +216,10 @@ class PoolLedgerClient:
                     ttl=ttl,
                     now=now,
                 )
+        except LeaseCappedError as exc:
+            # Before its base class: this login has drawn its share, the pool is not empty
+            # (BC-03, spec 04 §18.3). The deployed `SessionLedger` maps it the same way.
+            raise ShareCappedError(str(exc)) from exc
         except LeaseUnavailableError:
             # An empty pool, which the ledger reports by raising. `None` is what marks the
             # mandate spent; re-raising read as an outage and stormed the ledger with top-ups

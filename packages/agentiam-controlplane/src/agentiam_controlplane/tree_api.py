@@ -48,6 +48,25 @@ class BlockSourceItem(BaseModel):
     block_id: str
 
 
+class AuthorityHopView(BaseModel):
+    """One ancestor in an agent's chain, as its own newest record describes it — BC-02.
+
+    The identity-tree counterpart of `agentiam_core.authority.AuthorityHop`. The control plane
+    holds decision records, never tokens, so it cannot fold the chain itself; each ancestor's
+    record already carries *its* fold (`RecordedAuthority`), and reading them root-first gives
+    the chain at no cost to the PEP's request path. What it cannot give is what a block
+    *declared*: only what each hop held. `/run`, which holds the tokens, shows both.
+    """
+
+    depth: int
+    #: `None` when this ancestor has no record of its own — it delegated and never called.
+    agent_id: str | None = None
+    #: Its effective spend ceiling, or `None` when there is no record or no folded authority.
+    ceiling: Decimal | None = None
+    #: The earliest hop holding the agent's effective ceiling: the ancestor that sets it.
+    binding: bool = False
+
+
 class AgentAuthorityView(BaseModel):
     """What the caveat panel shows about an agent, beyond its block ids.
 
@@ -81,6 +100,8 @@ class AgentAuthorityView(BaseModel):
     #: How many decisions this agent has on record, so a reader can tell "spent nothing"
     #: from "has never been asked".
     decisions: int = 0
+    #: Who narrowed this agent, root first (BC-02, spec 03 §3.4). Empty when unknown.
+    chain: list[AuthorityHopView] = []
 
 
 class BlockSourceResponse(BaseModel):
@@ -90,6 +111,49 @@ class BlockSourceResponse(BaseModel):
     blocks: list[BlockSourceItem]
     #: `None` only when no record for this agent carried a folded authority.
     authority: AgentAuthorityView | None = None
+
+
+def authority_chain_view(
+    chain_ids: Sequence[str], task_rows: Sequence[AuditRecordRow]
+) -> list[AuthorityHopView]:
+    """An agent's chain, read off its ancestors' records — the identity tree's BC-02 view.
+
+    The ancestor at depth `k` is the agent whose `token_chain_ids` are the first `k + 1` of
+    this agent's: a block can only be appended below the chain that exists, so the prefix
+    names exactly one chain. `task_rows` is every record for the task, newest first; each
+    ancestor's newest record is the one read, as `_authority_view` does for the agent itself.
+
+    `binding` marks the earliest hop whose ceiling equals the last hop's: the ancestor that
+    sets the agent's limit. When the agent's own ceiling is unknown, nothing is marked.
+    """
+    newest: dict[tuple[str, ...], dict[str, object]] = {}
+    for row in task_rows:
+        ids = row.record.get("token_chain_ids")
+        if isinstance(ids, list):
+            newest.setdefault(tuple(str(i) for i in ids), row.record)
+
+    hops: list[AuthorityHopView] = []
+    for depth in range(len(chain_ids)):
+        record = newest.get(tuple(chain_ids[: depth + 1]))
+        if record is None:
+            hops.append(AuthorityHopView(depth=depth))
+            continue
+        authority = record.get("authority")
+        ceilings = authority.get("ceilings") if isinstance(authority, dict) else None
+        spend = ceilings.get("spend_bdt") if isinstance(ceilings, dict) else None
+        hops.append(
+            AuthorityHopView(
+                depth=depth,
+                agent_id=str(record.get("agent_id") or "") or None,
+                ceiling=None if spend is None else decimal_field(spend),
+            )
+        )
+
+    effective = hops[-1].ceiling if hops else None
+    if effective is not None:
+        binding = next(i for i, hop in enumerate(hops) if hop.ceiling == effective)
+        hops[binding] = hops[binding].model_copy(update={"binding": True})
+    return hops
 
 
 def _authority_view(rows: Sequence[AuditRecordRow]) -> AgentAuthorityView | None:
@@ -230,10 +294,29 @@ def build_router(
             for i, b_id in enumerate(block_ids)
         ]
 
+        authority = _authority_view(rows)
+        if authority is not None and len(block_ids) > 1:
+            # BC-02: who narrowed this agent. One more read, of the task's records, only when
+            # the panel opens on an agent below the root — never on the PEP's request path.
+            task_rows = (
+                (
+                    await session.execute(
+                        select(AuditRecordRow)
+                        .where(AuditRecordRow.record["task_id"].as_string() == task_id_str)
+                        .order_by(desc(AuditRecordRow.seq))
+                    )
+                )
+                .scalars()
+                .all()
+            )
+            authority = authority.model_copy(
+                update={"chain": authority_chain_view(block_ids, list(task_rows))}
+            )
+
         return BlockSourceResponse(
             agent_id=agent_id,
             blocks=blocks,
-            authority=_authority_view(rows),
+            authority=authority,
         )
 
     @router.get("/{task_id}/stream")

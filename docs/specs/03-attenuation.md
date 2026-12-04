@@ -129,6 +129,34 @@ Folding a chain into a single displayable authority set, for the console and the
 - `ArgPredicate`: per `(path, operator)`, the tightest bound
 - `DepthLimit`: minimum · `IntentBound`: the single hash · `RequiresApproval`: union
 
+### 3.4 The authority chain — who narrowed what (BC-02)
+
+§3.3 gives one bound. An operator also needs to know **which ancestor set each limit**, and an
+agent whose block asked for more than it got must not be shown at the value it asked for
+(`STATUS.md` gap 42). `authority_chain(T)` returns one *hop* per block, root first:
+
+- **Hop 0 is the grant.** It declares the authority block's scopes and budget.
+- **Hop i ≥ 1 is attenuation block i.** It carries the block's `agent` and `role` (parent-asserted
+  labels, for display only, spec 01 §6.1), the scopes and ceilings **that block declared** (the
+  §3.3 fold of its own caveats only), and the **effective** scopes and ceilings after it (the §3.3
+  fold of hops 0…i).
+- **`removed`** at hop i is the effective scope set before it minus the set after it.
+- **`set_by[d]`**, for budget dimension `d`, is the earliest hop whose declared ceiling equals the
+  effective ceiling at hop i. That hop is the ancestor that binds `d`.
+- A hop **asked for more than it got** when its declared ceiling is above the effective ceiling
+  before it. It renders as *"asked ৳9,000, granted ৳5,000, capped by agt-payer"* and never as
+  ৳9,000. §3.2 refuses such a block only when the minting holder passes `ancestor_caveats`. A
+  token minted without them can carry one, and the biscuit chain still enforces the minimum.
+- A hop whose block holds a statement this build could not read is **incomplete**, as in §3.3.
+  Its effective values are then an upper bound, and a renderer MUST say so.
+
+The effective bound at the last hop MUST equal §3.3's fold of the whole chain.
+
+**Rule for minting from the console.** When the control plane mints a child, it MUST pass the
+parent's chain as `ancestor_caveats`, so §3.2 checks the child against every ancestor and not
+only the grant. Its refusal MUST name the binding ancestor and the value it set, for example
+*"a ceiling of ৳9,000 is above ৳5,000, set by agt-payer"*.
+
 ---
 
 ## 4. The invariants

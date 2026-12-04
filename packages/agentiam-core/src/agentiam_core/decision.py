@@ -45,8 +45,10 @@ from agentiam_core.tokens import authorize_request
 
 if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
+    from uuid import UUID
 
     from agentiam_core.models import BudgetDimension, Caveat, RequestContext
+    from agentiam_core.taint import TaintVerdict
     from agentiam_core.tokens import VerifiedToken
 
 #: Above this, step 6 escalates. `PLAN.md` §6.6 and T-036: drift escalates, never denies.
@@ -123,6 +125,21 @@ class DriftOracle(Protocol):
         ...
 
 
+class TaintOracle(Protocol):
+    """Where a sink value came from (spec 13): the PEP's in-memory taint index."""
+
+    def check(
+        self, task_id: UUID, sinks: Mapping[str, str], pinned: Mapping[str, str]
+    ) -> TaintVerdict:
+        """The verdict for one request's sink values.
+
+        Raises:
+            OracleUnavailable: This PEP's taint state is stale (spec 13 §7). The caller
+                escalates rather than allows: a payment it cannot clear goes to a person.
+        """
+        ...
+
+
 # ---------------------------------------------------------------------------
 # The decision
 # ---------------------------------------------------------------------------
@@ -142,6 +159,8 @@ class Decision:
     reason_detail: str
     failing_caveat: CaveatRef | None = None
     drift_score: Decimal | None = None
+    #: What the taint check found, when it ran and found something (spec 13 §5).
+    taint: TaintVerdict | None = None
 
     @property
     def allowed(self) -> bool:
@@ -154,6 +173,17 @@ _ALLOW: Final = Decision(Outcome.ALLOW, ReasonCode.OK, "")
 
 def _deny(code: ReasonCode, detail: str, caveat: CaveatRef | None = None) -> Decision:
     return Decision(Outcome.DENY, code, detail, caveat)
+
+
+def _taint_detail(verdict: TaintVerdict) -> str:
+    """Name the argument and the read it came from; never the value (NFR-5)."""
+    first = verdict.flows[0]
+    more = len(verdict.flows) - 1
+    return (
+        f"{first.arg} came from the response to decision {first.source.decision_id} "
+        f"({first.source.agent_id}, {first.source.tool}), and no trusted source in this task "
+        f"lists it" + (f"; {more} more flow(s) on the record" if more else "")
+    )
 
 
 #: Steps 1-2. Each token error already fixes its own reason code (T-005), so this is a
@@ -234,6 +264,7 @@ def decide(
     policy: PolicyEngine,
     budget: BudgetOracle,
     drift: DriftOracle | None = None,
+    taint: TaintOracle | None = None,
 ) -> Decision:
     """Run steps 3-7 and return the verdict.
 
@@ -252,6 +283,8 @@ def decide(
         policy: In-process Cedar over a cached bundle.
         budget: The PEP-local lease pool.
         drift: Optional. Absent means no assessment, which is not a failure.
+        taint: Optional. Consulted only for a route with sinks (spec 13 §5); absent means
+            this PEP does not track taint, and the request is decided as before BC-07.
 
     Returns:
         The decision. `reason_code` is `OK` only for an allow.
@@ -307,6 +340,16 @@ def decide(
             ReasonCode.DEPTH_EXCEEDED,
             f"depth {context.current_depth} exceeds the mandate's limit of {token.max_depth}",
         )
+
+    # An approval's pins (spec 13 §6): the elevated token may use exactly the value the
+    # approver saw. The detail names the argument, never a value (NFR-5).
+    for label, pinned in sorted(token.pinned_args.items()):
+        if label not in context.args or str(context.args[label]) != pinned:
+            named = "another" if label in context.args else "none"
+            return _deny(
+                ReasonCode.PINNED_ARGUMENT_MISMATCH,
+                f"this token was approved for one {label} and the request names {named}",
+            )
 
     caveat_decision = _evaluate_caveats(caveats, context)
     if caveat_decision is not None and caveat_decision.outcome is Outcome.DENY:
@@ -375,6 +418,43 @@ def decide(
             f"drift score {score} is above the escalation threshold {DRIFT_ESCALATION_THRESHOLD}",
             drift_score=score,
         )
+
+    # --- step 6b: taint (spec 13 §5) ---------------------------------------
+    # After every deny check, beside the caveat's escalation: a tainted payee is a question
+    # for a person, not a refusal, because an honest change of bank looks exactly the same.
+    if taint is not None and context.taint_sinks:
+        sinks = {
+            label: str(context.args[label])
+            for label in sorted(context.taint_sinks)
+            if label in context.args
+        }
+        try:
+            found = taint.check(token.task_id, sinks, token.pinned_args)
+        except OracleUnavailable as exc:
+            return Decision(
+                Outcome.ESCALATE,
+                ReasonCode.TAINT_UNKNOWN,
+                f"taint: {exc}",
+                drift_score=score,
+            )
+        if found.flows:
+            return Decision(
+                Outcome.ESCALATE,
+                ReasonCode.TAINTED_ARGUMENT,
+                _taint_detail(found),
+                drift_score=score,
+                taint=found,
+            )
+        if found.unknown_from:
+            first = found.unknown_from[0]
+            return Decision(
+                Outcome.ESCALATE,
+                ReasonCode.TAINT_UNKNOWN,
+                f"the task has an untrusted read this PEP could not clear: decision "
+                f"{first.source.decision_id} by {first.source.agent_id} ({first.reason})",
+                drift_score=score,
+                taint=found,
+            )
 
     # An escalation from step 4 has survived every later deny check, so it stands.
     if caveat_decision is not None:

@@ -51,3 +51,15 @@ def format_bdt(amount: Decimal, *, bdt_per_usd: Decimal = DEFAULT_BDT_PER_USD) -
 
 
 __all__ = ["DEFAULT_BDT_PER_USD", "format_bdt"]
+
+
+def format_taka(amount: Decimal) -> str:
+    """`৳9,000` — taka alone, for where the dollar figure would crowd the line.
+
+    The authority chain on `/run` (BC-02) puts three or four amounts in one cell, and a
+    refusal names two in a sentence; `format_bdt`'s dollars beside each would double the
+    width without adding a fact. Same rounding as `format_bdt`'s taka.
+    """
+    if amount == amount.to_integral_value():
+        return f"৳{amount.quantize(_WHOLE, rounding=ROUND_HALF_UP):,.0f}"
+    return f"৳{amount.quantize(_CENTS, rounding=ROUND_HALF_UP):,.2f}"

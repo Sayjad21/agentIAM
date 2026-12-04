@@ -75,6 +75,8 @@ ROUTES: Final[dict[str, Any]] = {
             "tool": "invoice_api",
             "args": {"invoice.id": "path.id"},
             "drift_mode": "off",
+            # BC-07, spec 13 §2: an invoice is what a vendor wrote, so its text is untrusted.
+            "taint": "untrusted",
         },
         {
             # `vendor:read` was granted by the corpus policy, permitted by the demo
@@ -88,6 +90,8 @@ ROUTES: Final[dict[str, Any]] = {
             "tool": "vendor_api",
             "args": {"vendor.id": "path.id"},
             "drift_mode": "off",
+            # The vendor master is the system of record: an account it lists is vouched for.
+            "taint": "trusted",
         },
         {
             # `email:send` was the second scope in the `vendor:read` shape: served by the
@@ -110,6 +114,8 @@ ROUTES: Final[dict[str, Any]] = {
             "tool": "email_external",
             "args": {"email.to": "body.to"},
             "drift_mode": "off",
+            # Who receives data outside the organization.
+            "sinks": ["email.to"],
         },
         {
             "method": "POST",
@@ -121,6 +127,8 @@ ROUTES: Final[dict[str, Any]] = {
                 "payment.to": "body.recipient.account_id",
             },
             "drift_mode": "off",
+            # Who receives money.
+            "sinks": ["payment.to"],
         },
         # APICTA-06: the same tools over MCP. Every call is `POST /mcp`, so `mcp_tool` picks
         # the rule from the JSON-RPC body; scope, policy tool id and argument labels are each
@@ -135,12 +143,32 @@ ROUTES: Final[dict[str, Any]] = {
                 "tool": tool,
                 "args": {label: f"body.params.arguments.{source}" for label, source in args},
                 "drift_mode": "off",
+                # BC-07: each MCP twin declares what its REST twin does (spec 13 §2).
+                **declared,
             }
-            for mcp_tool, scope, tool, args in (
-                ("get_invoice", "invoice:read", "invoice_api", [("invoice.id", "invoice_id")]),
-                ("get_vendor", "vendor:read", "vendor_api", [("vendor.id", "vendor_id")]),
-                ("send_email", "email:send", "email_internal", [("email.to", "to")]),
-                ("send_email_external", "email:send", "email_external", [("email.to", "to")]),
+            for mcp_tool, scope, tool, args, declared in (
+                (
+                    "get_invoice",
+                    "invoice:read",
+                    "invoice_api",
+                    [("invoice.id", "invoice_id")],
+                    {"taint": "untrusted"},
+                ),
+                (
+                    "get_vendor",
+                    "vendor:read",
+                    "vendor_api",
+                    [("vendor.id", "vendor_id")],
+                    {"taint": "trusted"},
+                ),
+                ("send_email", "email:send", "email_internal", [("email.to", "to")], {}),
+                (
+                    "send_email_external",
+                    "email:send",
+                    "email_external",
+                    [("email.to", "to")],
+                    {"sinks": ["email.to"]},
+                ),
                 (
                     "initiate_payment",
                     "payment:initiate",
@@ -149,6 +177,7 @@ ROUTES: Final[dict[str, Any]] = {
                         ("payment.amount", "amount:number"),
                         ("payment.to", "recipient.account_id"),
                     ],
+                    {"sinks": ["payment.to"]},
                 ),
             )
         ),

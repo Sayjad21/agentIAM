@@ -226,6 +226,21 @@ class TestRoleAssignments:
         assert environment.get("AGENTIAM_PEP_DEFAULT_ROLE") in (None, "agent")
 
 
+class TestExposureRoutes:
+    """BC-04: the control plane reads the route table the PEPs load (spec 11 §5).
+
+    A different file would let the exposure graph call a tool harmless that the PEPs let
+    spend, or the reverse; no file makes every scope count as spending.
+    """
+
+    def test_the_controlplane_reads_the_same_route_table_as_the_pep(self) -> None:
+        services = _compose()["services"]
+        assert (
+            services["controlplane"]["environment"]["AGENTIAM_CONTROLPLANE_ROUTES_PATH"]
+            == services["pep"]["environment"]["AGENTIAM_PEP_ROUTES_PATH"]
+        )
+
+
 class TestSeedService:
     """T-057's one-shot seeder, and the constant it has to share with the PEP."""
 
@@ -258,3 +273,62 @@ class TestSeedService:
         """The tokens file lands beside the bootstrap credentials, for `--drive` to read."""
         seed = _compose()["services"]["seed"]
         assert any(str(v).startswith("demo-secrets:") for v in seed["volumes"])
+
+
+class TestPepDatabaseLogins:
+    """BC-01 (spec 04 §18, ADR-085): every PEP connects as its own login, never the owner.
+
+    The integration tests prove a PEP login cannot write the ledger. That proof is worth
+    nothing if the stack hands the PEP the owner's DSN anyway, and in a compose file that is
+    one copy-pasted line, so these pin the wiring.
+    """
+
+    _PEPS = ("pep", "pep-conc-a", "pep-conc-b", "pep-conc-c")
+
+    def _login(self, service: str) -> str:
+        url = _compose()["services"][service]["environment"]["AGENTIAM_PEP_DATABASE_URL"]
+        return str(url).split("://", 1)[1].split(":", 1)[0]
+
+    def _provisioned(self) -> dict[str, str]:
+        from scripts.provision_db_roles import parse_logins
+
+        raw = _compose()["services"]["migrate"]["environment"]["AGENTIAM_PEP_DB_LOGINS"]
+        return parse_logins(str(raw))
+
+    def test_no_pep_connects_as_the_schema_owner(self) -> None:
+        for service in self._PEPS:
+            assert "POSTGRES_USER" not in self._login(service), service
+            assert self._login(service) != "agentiam", service
+
+    def test_each_pep_has_a_login_of_its_own(self) -> None:
+        """One login per instance is what lets the ledger refuse a neighbour's lease."""
+        logins = [self._login(service) for service in self._PEPS]
+        assert len(set(logins)) == len(logins)
+
+    def test_every_pep_login_is_provisioned_by_migrate(self) -> None:
+        provisioned = self._provisioned()
+        for service in self._PEPS:
+            assert self._login(service) in provisioned, service
+
+    def test_migrate_provisions_after_the_schema_exists(self) -> None:
+        """The group and its grants come from migration 0011, so provisioning must follow it."""
+        command = " ".join(_compose()["services"]["migrate"]["command"])
+        assert command.index("alembic upgrade head") < command.index("provision_db_roles.py")
+        assert "&&" in command
+
+    def test_the_hijack_demo_reads_the_same_logins(self) -> None:
+        services = _compose()["services"]
+        assert (
+            services["seed"]["environment"]["AGENTIAM_PEP_DB_LOGINS"]
+            == services["migrate"]["environment"]["AGENTIAM_PEP_DB_LOGINS"]
+        )
+
+    def test_the_owner_keeps_the_jobs_only_the_owner_may_do(self) -> None:
+        """The control plane reaps and splits budgets; the seeders fund mandates."""
+        services = _compose()["services"]
+        for name, key in (
+            ("controlplane", "AGENTIAM_CONTROLPLANE_DATABASE_URL"),
+            ("seed", "DATABASE_URL"),
+            ("migrate", "DATABASE_URL"),
+        ):
+            assert "${POSTGRES_USER:-agentiam}" in services[name]["environment"][key], name

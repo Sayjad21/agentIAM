@@ -30,13 +30,17 @@ import uuid
 from contextlib import suppress
 from dataclasses import dataclass, field
 from datetime import timedelta
-from decimal import Decimal
+from decimal import ROUND_UP, Decimal
 from enum import Enum
 from typing import TYPE_CHECKING, Any, Protocol
 
 from agentiam_core.decision import BudgetVerdict
 from agentiam_core.models import BudgetDimension, LeaseState
-from agentiam_pep.errors import ReservationInsufficientError, UnknownMandateError
+from agentiam_pep.errors import (
+    ReservationInsufficientError,
+    ShareCappedError,
+    UnknownMandateError,
+)
 from agentiam_pep.lease import CommitOutcome, LocalLease, Reservation, commit, reserve
 
 if TYPE_CHECKING:
@@ -56,6 +60,9 @@ logger = logging.getLogger(__name__)
 
 #: How often a retiring lease checks whether its open reservations have settled.
 _SETTLE_POLL_S = 0.005
+
+#: Money is `NUMERIC(20,4)`: an adaptive request is rounded up to it.
+_CENT = Decimal("0.0001")
 
 
 @dataclass(frozen=True, slots=True)
@@ -105,12 +112,24 @@ class LedgerClient(Protocol):
 class PoolSettings:
     """Spec 04 §12's parameters. All configurable, as the spec requires.
 
-    `lease_size` is fixed: adaptive sizing is T-015, deferred, and its formula is specified
-    in spec 04 §12 so the deferral is a scheduling choice rather than an open question.
+    **Sizing.** With `adaptive` off — the default — every `ACQUIRE` asks for `lease_size`.
+    With it on (BC-03, T-015), the first asks for `lease_size` and each later one for
+    `EWMA(spend_rate) x target_horizon`, floored at `min_lease` and capped at `max_lease`.
+    Either way a waiting request larger than that is asked for instead (§4.1a), and the
+    ledger grants no more than the pool has and this PEP's login may draw (§18.3).
     """
 
     pep_id: str
     lease_size: Decimal = Decimal(100)
+    adaptive: bool = False
+    #: How much observed spend a lease should cover.
+    target_horizon: timedelta = timedelta(seconds=30)
+    #: The newest lease's weight in the spend-rate average, in `(0, 1]`.
+    ewma_alpha: Decimal = Decimal("0.5")
+    #: The smallest adaptive request. `None` is `lease_size`.
+    min_lease: Decimal | None = None
+    #: The largest adaptive request, if the operator wants one below the ledger's cap.
+    max_lease: Decimal | None = None
     ttl: timedelta = timedelta(seconds=60)
     skew: timedelta = timedelta(seconds=5)
     low_water: Decimal = Decimal("0.25")
@@ -124,6 +143,14 @@ class PoolSettings:
         """Reject a configuration that cannot be safe (spec 04 §9.2)."""
         if self.lease_size <= 0:
             raise ValueError("lease_size must be positive")
+        if self.target_horizon <= timedelta(0):
+            raise ValueError("target_horizon must be positive")
+        if not (0 < self.ewma_alpha <= 1):
+            raise ValueError("ewma_alpha must be in (0, 1]")
+        if self.min_lease is not None and self.min_lease <= 0:
+            raise ValueError("min_lease must be positive")
+        if self.max_lease is not None and self.max_lease < self.floor:
+            raise ValueError("max_lease must be at least min_lease")
         if self.retire_wait < timedelta(0):
             raise ValueError("retire_wait must not be negative")
         if not (0 <= self.low_water < 1):
@@ -134,6 +161,11 @@ class PoolSettings:
                 f"early expiry and the reaper's late reclaim overlap and the same budget can "
                 f"be issued twice (spec 04 §9.2, TM-22)"
             )
+
+    @property
+    def floor(self) -> Decimal:
+        """The smallest adaptive request: `min_lease`, or `lease_size` when unset."""
+        return self.min_lease if self.min_lease is not None else self.lease_size
 
 
 @dataclass
@@ -146,6 +178,10 @@ class _Held:
     #: The largest request `check()` has refused for want of budget and that no ACQUIRE
     #: has yet been sized for. Zero when there is none. Spec 04 §4.1a.
     wanted: Decimal = Decimal(0)
+    #: Adaptive sizing: the EWMA of spend per second over the leases already replaced, or
+    #: `None` before the first is. The current lease is folded in only when it is replaced,
+    #: so asking twice for one lease does not count it twice.
+    rate: Decimal | None = None
     tasks: set[asyncio.Task[None]] = field(default_factory=set)
 
 
@@ -192,6 +228,10 @@ class LeasePool:
         self.acquire_failures = 0
         #: The ledger answered that it holds no budget for this mandate (APICTA-02).
         self.mandate_unknown = False
+        #: `ACQUIRE`s the ledger refused because this PEP's login had drawn its share of the
+        #: pool (BC-03, spec 04 §18.3). The mandate is not spent; this PEP may draw no more
+        #: until earlier leases age out of the window.
+        self.share_capped = 0
 
     @property
     def mandate_id(self) -> uuid.UUID:
@@ -271,14 +311,38 @@ class LeasePool:
         grant = await self._acquire(dimension)
         return grant is not None
 
-    async def _acquire(self, dimension: BudgetDimension) -> LeaseGrant | None:
-        now = self._now()
+    def _spend_rate(self, held: _Held, now: datetime) -> Decimal | None:
+        """`held`'s spend per second: its average so far, with its current lease folded in."""
+        lease = held.lease
+        elapsed = Decimal(str((now - (lease.expires_at - self._settings.ttl)).total_seconds()))
+        if elapsed <= 0:
+            return held.rate
+        observed = (lease.granted - lease.remaining_local) / elapsed
+        if held.rate is None:
+            return observed
+        alpha = self._settings.ewma_alpha
+        return alpha * observed + (1 - alpha) * held.rate
+
+    def _size(self, held: _Held | None, now: datetime) -> Decimal:
+        """What to ask the ledger for — spec 04 §12's PEP half."""
+        settings = self._settings
+        size = settings.lease_size
+        rate = self._spend_rate(held, now) if settings.adaptive and held is not None else None
+        if rate is not None:
+            horizon = Decimal(str(settings.target_horizon.total_seconds()))
+            size = max(settings.floor, (rate * horizon).quantize(_CENT, rounding=ROUND_UP))
+            if settings.max_lease is not None:
+                size = min(size, settings.max_lease)
         # **Sized for the request that is waiting, if it is larger** (spec 04 §4.1a). A fixed
         # `lease_size` meant no single request above it could ever pass: each refusal topped
-        # up another `lease_size` and was refused again. The ledger grants
-        # `min(requested, available)`, so asking for more cannot overdraw the pool.
+        # up another `lease_size` and was refused again. The ledger grants no more than the
+        # pool has and this login may draw, so asking for more cannot overdraw either.
+        return max(size, held.wanted if held is not None else Decimal(0))
+
+    async def _acquire(self, dimension: BudgetDimension) -> LeaseGrant | None:
+        now = self._now()
         pending = self._held.get(dimension)
-        requested = max(self._settings.lease_size, pending.wanted if pending else Decimal(0))
+        requested = self._size(pending, now)
         try:
             grant = await self._client.acquire(
                 mandate_id=self._mandate_id,
@@ -294,6 +358,13 @@ class LeasePool:
             # Neither empty nor unreachable: there is no pool to lease from. Not counted as an
             # acquire failure, which would read as an outage and be retried every request.
             self.mandate_unknown = True
+            return None
+        except ShareCappedError:
+            # The pool has budget; this login has drawn its share (spec 04 §18.3). Leaving
+            # `mandate_exhausted` alone keeps the answer the retryable `LEASE_UNAVAILABLE`:
+            # reporting the mandate spent would be false while other PEPs can still draw.
+            self.share_capped += 1
+            logger.info("lease ACQUIRE for %s capped: this PEP has drawn its share", dimension)
             return None
         except Exception as exc:
             # Unreachable, not empty: count it and leave `mandate_exhausted` alone, so the
@@ -326,6 +397,9 @@ class LeasePool:
         # A top-up replaces the lease rather than adding to it. Holding two leases for one
         # dimension would mean two expiries and two RELEASEs to keep straight, for no gain:
         # the old lease's unspent remainder is returned by the RELEASE below.
+        if self._settings.adaptive:
+            # The replaced lease joins the average now, and only now (spec 04 §12).
+            held.rate = self._spend_rate(held, now)
         old = held.lease
         held.lease = LocalLease(
             id=grant.id,
@@ -643,6 +717,10 @@ class PoolStatus(Enum):
     UNKNOWN = "unknown"
     #: The ledger holds a budget and has nothing left in it. Not retried until `unknown_ttl`.
     EXHAUSTED = "exhausted"
+    #: The pool has budget, but this PEP's login has drawn its share (BC-03, spec 04 §18.3).
+    #: Retryable, and not retried until `unknown_ttl`, so a capped PEP is not a stream of
+    #: `ACQUIRE`s either.
+    CAPPED = "capped"
 
 
 class LeasePoolRegistry:
@@ -729,6 +807,7 @@ class LeasePoolRegistry:
                 f"{self._dimension.value}_remaining": str(pool.remaining(self._dimension)),
                 "lease_state": held.lease.state.value if held is not None else "none",
                 "mandate_exhausted": held.mandate_exhausted if held is not None else False,
+                "share_capped": pool.share_capped,
             }
         now = self._now()
         refused: dict[str, Any] = {
@@ -807,7 +886,7 @@ class LeasePoolRegistry:
             now=self._now,
             before_release=self._before_release,
         )
-        failures = pool.acquire_failures
+        failures, capped = pool.acquire_failures, pool.share_capped
         try:
             primed = await pool.prime(self._dimension)
         except asyncio.CancelledError:
@@ -830,7 +909,12 @@ class LeasePoolRegistry:
         if pool.acquire_failures > failures:
             # Unreachable: nothing is remembered, and the next request asks again.
             return None
-        status = PoolStatus.UNKNOWN if pool.mandate_unknown else PoolStatus.EXHAUSTED
+        if pool.share_capped > capped:
+            status = PoolStatus.CAPPED
+        elif pool.mandate_unknown:
+            status = PoolStatus.UNKNOWN
+        else:
+            status = PoolStatus.EXHAUSTED
         self._refused_until[mandate_id] = (status, self._now() + self._unknown_ttl)
         logger.info("mandate %s has no budget to lease: %s", mandate_id, status.value)
         return None

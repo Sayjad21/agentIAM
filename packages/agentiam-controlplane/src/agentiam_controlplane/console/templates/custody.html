@@ -1,0 +1,334 @@
+{% extends "base.html" %}
+
+{% block title %}Custody{% endblock %}
+{% block page_title %}Signed custody{% endblock %}
+{% block page_sub %}Who authorized a payment, proved with signatures: every hop from the person to the checkpoint, each edge checked by the same verifier an auditor runs offline (spec 12).{% endblock %}
+
+{% block head_extra %}
+<script src="/static/vendor/d3-7.min.js"></script>
+<style>
+  .custody-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1rem; }
+  .custody-verdict { display: flex; gap: 1rem; align-items: center; flex-wrap: wrap; padding: .9rem 1.1rem; border: 1px solid var(--hairline-strong); border-radius: 8px; background: var(--surface); margin-bottom: 1rem; }
+  .custody-verdict.ok { border-color: var(--allow-line); background: var(--allow-soft); }
+  .custody-verdict.bad { border-color: var(--deny-line); background: var(--deny-soft); }
+  .custody-verdict .big { font-size: 1.05rem; font-weight: 600; color: var(--text); }
+  .custody-verdict .mono { font-size: .8rem; color: var(--text-3); }
+  .custody-verdict .spacer { flex: 1; }
+  .custody-canvas { border: 1px solid var(--hairline); border-radius: 8px; background: var(--surface); overflow: auto; }
+  .custody-canvas svg { display: block; width: 100%; height: auto; margin: 0 auto; }
+  .custody-legend { display: flex; gap: 1.1rem; flex-wrap: wrap; font-size: .78rem; color: var(--text-3); padding: .6rem .9rem; border-top: 1px solid var(--hairline); }
+  .custody-legend i { display: inline-block; width: 18px; height: 0; border-top: 2px solid; vertical-align: middle; margin-right: .35rem; }
+  .node rect { fill: var(--surface); stroke: var(--hairline-strong); stroke-width: 1.2; }
+  .node.subject rect { stroke: var(--brand); stroke-width: 2.4; }
+  .node.bad rect { stroke: var(--deny); stroke-width: 2; fill: var(--deny-soft); }
+  .node text.kind { font-size: 9.5px; letter-spacing: .06em; text-transform: uppercase; fill: var(--text-3); }
+  .node text.name { font-size: 12.5px; font-weight: 600; fill: var(--text); }
+  .node text.flag { font-size: 14px; font-weight: 700; fill: var(--deny); }
+  .node text.caption { font-size: 10px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; fill: var(--brand); }
+  .node:hover rect, .node.selected rect { stroke: var(--brand); }
+  .node { cursor: pointer; }
+  .edge { fill: none; stroke: var(--text-4); stroke-width: 1.5; }
+  .edge.bad { stroke: var(--deny); stroke-width: 2.4; }
+  .edge.dashed { stroke-dasharray: 5 4; }
+  .edge-label { font-size: 10.5px; font-weight: 600; fill: var(--deny-text); paint-order: stroke; stroke: var(--surface); stroke-width: 5px; stroke-linejoin: round; }
+  .edge-label.ok { fill: var(--text-3); font-weight: 500; }
+  .checks { border: 1px solid var(--hairline); border-radius: 8px; background: var(--surface); }
+  .checks-head { display: flex; gap: .8rem; align-items: baseline; padding: .7rem .9rem; border-bottom: 1px solid var(--hairline); }
+  .checks-head h3 { font-size: .78rem; letter-spacing: .06em; text-transform: uppercase; color: var(--text-3); margin: 0; }
+  .checks-head .scope { font-size: .82rem; color: var(--text-2); }
+  .checks-head button { margin-left: auto; font-size: .78rem; }
+  .checks-head button[hidden] { display: none; }
+  .checks-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(360px, 1fr)); }
+  .check { padding: .55rem .9rem; border-bottom: 1px solid var(--line-soft); font-size: .82rem; }
+  .check[hidden] { display: none; }
+  .check .mark { display: inline-block; width: 1.1rem; font-weight: 700; }
+  .check.ok .mark { color: var(--allow); }
+  .check.bad { background: var(--deny-soft); }
+  .check.bad .mark { color: var(--deny); }
+  .check .subj { font-weight: 600; color: var(--text); }
+  .check .detail { color: var(--text-2); margin-top: .15rem; }
+  .picker table { width: 100%; }
+  .cli { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: .78rem; background: var(--surface-subtle); padding: .45rem .6rem; border-radius: 6px; color: var(--text-2); }
+</style>
+{% endblock %}
+
+{% block content %}
+{% if not has_database %}
+<div class="empty-state">No database is configured, so there is no chain to show.</div>
+{% elif not has_audit_key %}
+<div class="empty-state">No audit signing key is configured (<code>AGENTIAM_CONTROLPLANE_AUDIT_SIGNING_KEY_PATH</code>), so nothing is sealed or attested. Run <code>python scripts/bootstrap_demo_secrets.py</code> and restart the control plane.</div>
+{% elif decision_id is none %}
+<section class="card picker">
+    <h2 style="margin-top:0">Pick a payment</h2>
+    <p class="muted">The newest payment decisions in the chain. Open one to see its custody, verified.</p>
+    <table class="table" id="payments"><thead><tr><th>Seq</th><th>Agent</th><th>Outcome</th><th>Signed</th><th>When</th><th></th></tr></thead><tbody></tbody></table>
+</section>
+<script>
+(async () => {
+  const body = document.querySelector("#payments tbody");
+  const response = await fetch("/v1/custody/payments");
+  if (!response.ok) { body.innerHTML = ""; const tr = body.insertRow(); tr.insertCell().textContent = "Could not load payments: " + response.status; return; }
+  for (const p of await response.json()) {
+    const tr = body.insertRow();
+    tr.insertCell().textContent = "#" + p.seq;
+    tr.insertCell().textContent = p.agent_id;
+    tr.insertCell().textContent = String(p.outcome).toUpperCase() + (p.reason_code && p.reason_code !== "OK" ? " · " + p.reason_code : "");
+    tr.insertCell().textContent = p.signed ? "yes" : "no (before BC-06)";
+    tr.insertCell().textContent = p.timestamp;
+    const a = document.createElement("a"); a.href = "/custody/" + p.decision_id; a.textContent = "Custody →";
+    tr.insertCell().appendChild(a);
+  }
+})();
+</script>
+{% else %}
+<div class="custody-verdict" id="verdict"><span class="big">Verifying…</span></div>
+<div class="custody-grid">
+    <div class="custody-canvas" id="canvas">
+        <svg id="graph" role="img" aria-label="Custody graph"></svg>
+        <div class="custody-legend">
+            <span><i style="border-color: var(--text-4)"></i>verified</span>
+            <span><i style="border-color: var(--deny)"></i>a check failed</span>
+            <span><i style="border-color: var(--text-4); border-top-style: dashed"></i>escalated to a person</span>
+            <span>Hover a line for what it proves; click a node to list the checks about it.</span>
+        </div>
+    </div>
+    <section class="checks">
+        <div class="checks-head"><h3>Checks</h3><span class="scope" id="checks-scope"></span><button type="button" class="button" id="checks-all" hidden>Show all</button></div>
+        <div class="checks-list" id="checks"></div>
+    </section>
+</div>
+<p class="muted" style="margin-top:1rem">Verify it yourself, with no database: download the bundle and run the command below against the deployment's published <code>audit_public_key.hex</code>, not a key fetched from this server. <code>make demo-custody</code> copies the demo's key to <code>custody-demo/</code>.</p>
+<div class="cli" id="cli"></div>
+<script>
+(async () => {
+  const decisionId = {{ decision_id | tojson }};
+  const verdict = document.getElementById("verdict");
+  const response = await fetch(`/v1/custody/${decisionId}/graph`);
+  if (!response.ok) {
+    verdict.className = "custody-verdict bad";
+    verdict.textContent = `Could not export this custody: ${response.status} ${(await response.json()).detail || ""}`;
+    return;
+  }
+  const graph = await response.json();
+  const failed = graph.checks.filter((c) => !c.ok);
+
+  // Verdict banner.
+  verdict.replaceChildren();
+  verdict.className = "custody-verdict " + (graph.ok ? "ok" : "bad");
+  const big = document.createElement("span"); big.className = "big";
+  big.textContent = graph.ok
+    ? `Verified — ${graph.checks.length} of ${graph.checks.length} checks pass`
+    : `${failed.length} of ${graph.checks.length} checks FAIL`;
+  const key = document.createElement("span"); key.className = "mono";
+  key.textContent = `trust anchor: audit key ${graph.audit_key_id}`;
+  const spacer = document.createElement("span"); spacer.className = "spacer";
+  const download = document.createElement("a"); download.className = "button";
+  download.href = `/v1/custody/${decisionId}?download=1`; download.textContent = "Download bundle";
+  verdict.append(big, key, spacer, download);
+  document.getElementById("cli").textContent =
+    `python scripts/verify_custody.py custody-${decisionId.slice(0, 8)}.json --key custody-demo/audit_public_key.hex`;
+
+  // Checks list.
+  const list = document.getElementById("checks");
+  const rows = [];
+  for (const c of [...failed, ...graph.checks.filter((c) => c.ok)]) {
+    const div = document.createElement("div");
+    div.className = "check " + (c.ok ? "ok" : "bad");
+    const mark = document.createElement("span"); mark.className = "mark"; mark.textContent = c.ok ? "✓" : "✗";
+    const subj = document.createElement("span"); subj.className = "subj"; subj.textContent = `${c.kind} · ${c.subject}`;
+    const detail = document.createElement("div"); detail.className = "detail"; detail.textContent = c.detail;
+    div.append(mark, subj, detail);
+    list.appendChild(div);
+    rows.push({ el: div, check: c });
+  }
+
+  // Layout. Columns left to right: people, agents by depth, decisions, the proofs (PEP signers
+  // above checkpoints), the trust anchor. Agents are laid out as an indented tree, one agent
+  // per row, so a line from an agent runs along its own row and bends only in the gap before
+  // its target: it never passes behind a node it has nothing to do with. The two approval edges,
+  // which run right to left across the agents, take a lane under the graph instead.
+  const nodes = graph.nodes;
+  const byId = new Map(nodes.map((n) => [n.id, n]));
+  const maxDepth = Math.max(0, ...nodes.filter((n) => n.kind === "agent").map((n) => n.depth || 0));
+  const lastColumn = 4 + maxDepth;
+  const column = (n) => {
+    switch (n.kind) {
+      case "principal": case "approver": return 0;
+      case "agent": return 1 + (n.depth || 0);
+      case "decision": return 2 + maxDepth;
+      case "pep": case "checkpoint": return 3 + maxDepth;
+      default: return lastColumn;
+    }
+  };
+  const W = 160, H = 46, colGap = 44, rowGap = 22, pad = 18, laneGap = 16;
+  const laned = new Set(["escalated-to", "approved"]);
+
+  const children = new Map(), parented = new Set();
+  const childOf = (parent, child) => {
+    if (!children.has(parent)) children.set(parent, []);
+    children.get(parent).push(child);
+    parented.add(child);
+  };
+  for (const e of graph.edges) {
+    if (["delegated", "mandate", "minted"].includes(e.kind) && byId.get(e.target)?.kind === "agent") childOf(e.source, e.target);
+  }
+  const row = new Map();
+  let next = 0;
+  const place = (id) => {
+    if (row.has(id)) return;
+    row.set(id, next++);
+    for (const c of (children.get(id) || []).sort((a, b) => byId.get(a).label.localeCompare(byId.get(b).label))) {
+      if (byId.get(c)?.kind === "agent") place(c);
+    }
+  };
+  const people = nodes.filter((n) => n.kind === "principal" || n.kind === "approver")
+    .sort((a, b) => (a.kind === "principal" ? 0 : 1) - (b.kind === "principal" ? 0 : 1) || a.label.localeCompare(b.label));
+  for (const p of people) {
+    const start = next;
+    for (const c of children.get(p.id) || []) if (!row.has(c)) place(c);
+    row.set(p.id, children.get(p.id)?.length ? row.get(children.get(p.id)[0]) : start);
+    if (next === start) next++;
+  }
+  for (const n of nodes) if (n.kind === "agent" && !row.has(n.id)) place(n.id);
+  // A decision sits on its agent's row, or the next free row below it.
+  const agentOf = new Map(graph.edges.filter((e) => e.kind === "requested").map((e) => [e.target, e.source]));
+  const decisions = nodes.filter((n) => n.kind === "decision")
+    .map((n) => ({ n, at: row.get(agentOf.get(n.id)) ?? 0 }))
+    .sort((a, b) => a.at - b.at || (a.n.seq ?? 0) - (b.n.seq ?? 0));
+  let last = -1;
+  for (const d of decisions) { last = Math.max(d.at, last + 1); row.set(d.n.id, last); }
+  const rowCount = Math.max(next, last + 1, 1);
+  const lanes = graph.edges.filter((e) => laned.has(e.kind)).length;
+  const body = pad + rowCount * (H + rowGap) - rowGap;
+  const height = body + (lanes ? lanes * laneGap + 10 : 0) + pad;
+  const width = pad * 2 + (lastColumn + 1) * (W + colGap) - colGap;
+
+  const pos = new Map();
+  const colX = (c) => pad + c * (W + colGap);
+  for (const n of nodes) if (row.has(n.id)) pos.set(n.id, { x: colX(column(n)), y: pad + row.get(n.id) * (H + rowGap) });
+  // The proofs and the anchor are few and shared by everything: centre them on the body.
+  const stacked = (list) => {
+    const top = pad + (body - pad - (list.length * (H + rowGap) - rowGap)) / 2;
+    list.forEach((n, i) => pos.set(n.id, { x: colX(column(n)), y: top + i * (H + rowGap) }));
+  };
+  const kindOrder = { pep: 0, checkpoint: 1 };
+  stacked(nodes.filter((n) => n.kind === "pep" || n.kind === "checkpoint")
+    .sort((a, b) => kindOrder[a.kind] - kindOrder[b.kind] || a.label.localeCompare(b.label)));
+  stacked(nodes.filter((n) => !pos.has(n.id)));
+
+  // A failed edge marks the node its checks are about: the record for a record check, the key
+  // or checkpoint for a certificate, the approver for an attestation. A delegation or mandate
+  // edge fails only because a record under it did, so it marks nothing of its own.
+  const about = { requested: "target", signed: "target", "sealed-in": "source", "certified-by": "source", "signed-by": "source", "escalated-to": "target", minted: "source", approved: "source", delegated: null, mandate: null };
+  const nodeBad = new Set();
+  for (const e of graph.edges) {
+    if (e.ok) continue;
+    const end = e.kind in about ? about[e.kind] : "target";
+    if (end) nodeBad.add(e[end]);
+  }
+
+  const svg = d3.select("#graph").attr("viewBox", `0 0 ${width} ${height}`).style("max-width", `${width}px`);
+  const edgeLayer = svg.append("g");
+  const nodeLayer = svg.append("g");
+  const labelLayer = svg.append("g");
+  // Left node to right node: along the left node's row, then a bend in the gap before the right one.
+  const bend = (a, b) => {
+    const x1 = a.x + W, y1 = a.y + H / 2, x2 = b.x, y2 = b.y + H / 2, xm = x2 - colGap;
+    // A label goes on the straight run before the bend, and only where the run is long enough.
+    const label = xm - x1 >= 96 ? { x: xm - 6, y: y1 - 5, anchor: "end" } : null;
+    return { d: `M${x1},${y1} L${xm},${y1} C${xm + colGap / 2},${y1} ${xm + colGap / 2},${y2} ${x2},${y2}`, label };
+  };
+  // A person and a decision, through the lane under the graph, in the gaps beside each end.
+  let lane = 0;
+  const viaLane = (person, decision) => {
+    const y = body + 10 + lane++ * laneGap, px = person.x + W + colGap / 2 - 6 + lane * 4, dx = decision.x - colGap / 2 + 6 - lane * 4;
+    const py = person.y + H / 2, dy = decision.y + H / 2;
+    return { d: `M${person.x + W},${py} H${px} V${y} H${dx} V${dy} H${decision.x}`, label: { x: (px + dx) / 2, y: y + 3.5, anchor: "middle" } };
+  };
+  for (const e of graph.edges) {
+    const s = pos.get(e.source), t = pos.get(e.target);
+    if (!s || !t) continue;
+    let path;
+    if (laned.has(e.kind)) {
+      const sPerson = ["principal", "approver"].includes(byId.get(e.source).kind);
+      path = sPerson ? viaLane(s, t) : viaLane(t, s);
+    } else {
+      path = t.x >= s.x ? bend(s, t) : bend(t, s);
+    }
+    edgeLayer.append("path")
+      .attr("class", "edge" + (e.ok ? "" : " bad") + (e.kind === "escalated-to" ? " dashed" : ""))
+      .attr("d", path.d)
+      .append("title").text(e.kind + (e.ok ? " — verified" : " — " + e.checks.filter((c) => !c.ok).map((c) => c.detail).join("; ")));
+    // A failed edge is labelled where there is room; the node it is about carries a ✗ either
+    // way. A verified edge is not, since the columns already say what it is, except the two in
+    // the lane under the graph, which has room to name them.
+    if (path.label && (!e.ok || laned.has(e.kind))) {
+      labelLayer.append("text")
+        .attr("class", "edge-label" + (e.ok ? " ok" : ""))
+        .attr("x", path.label.x).attr("y", path.label.y)
+        .attr("text-anchor", path.label.anchor)
+        .text(e.ok ? e.kind.replace("-", " ") : "✗ " + e.kind);
+    }
+  }
+  // Each node is two lines: what it is, and its name.
+  const lines = (n) => {
+    switch (n.kind) {
+      case "principal": return ["person", n.label];
+      case "approver": return ["approver", n.label];
+      case "agent": return [`agent · depth ${n.depth}`, n.label];
+      case "decision": return [`decision #${n.seq} · ${n.outcome}`, n.scope || n.label];
+      case "pep": return ["PEP · record signer", n.label];
+      case "checkpoint": return n.seq_from != null ? [`checkpoint · seq ${n.seq_from}–${n.seq_to}`, n.label] : ["checkpoint", n.label];
+      case "audit-key": return ["trust anchor", "key " + n.label.split(" ").pop()];
+      default: return [n.kind, n.label];
+    }
+  };
+  const fit = (text) => (text.length > 21 ? text.slice(0, 20) + "…" : text);
+  for (const n of nodes) {
+    const p = pos.get(n.id);
+    const [kind, name] = lines(n);
+    const g = nodeLayer.append("g")
+      .attr("class", "node" + (n.subject ? " subject" : "") + (nodeBad.has(n.id) ? " bad" : ""))
+      .attr("transform", `translate(${p.x},${p.y})`)
+      .attr("tabindex", 0);
+    g.append("rect").attr("width", W).attr("height", H).attr("rx", 7);
+    g.append("text").attr("class", "kind").attr("x", 10).attr("y", 16).text(kind);
+    g.append("text").attr("class", "name").attr("x", 10).attr("y", 34).text(fit(name)).append("title").text(n.label);
+    if (nodeBad.has(n.id)) g.append("text").attr("class", "flag").attr("x", W - 10).attr("y", 18).attr("text-anchor", "end").text("✗");
+    if (n.subject) g.append("text").attr("class", "caption").attr("x", W / 2).attr("y", -6).attr("text-anchor", "middle").text("this payment");
+    g.on("click", () => select(n));
+    g.on("keydown", (event) => { if (event.key === "Enter") select(n); });
+  }
+
+  // Selecting a node lists only the checks on the edges that touch it.
+  const scope = document.getElementById("checks-scope");
+  const showAll = document.getElementById("checks-all");
+  const subjectsOf = (n) => {
+    const touching = graph.edges.filter((e) => e.source === n.id || e.target === n.id);
+    return new Set(touching.flatMap((e) => e.checks.map((c) => c.kind + "|" + c.subject)));
+  };
+  let selected = null;
+  function reset() {
+    selected = null;
+    nodeLayer.selectAll(".node").classed("selected", false);
+    rows.forEach((r) => { r.el.hidden = false; });
+    scope.textContent = failed.length ? `all ${rows.length}, the ${failed.length} failed first` : `all ${rows.length}`;
+    showAll.hidden = true;
+  }
+  function select(n) {
+    if (selected === n.id) { reset(); return; }
+    selected = n.id;
+    nodeLayer.selectAll(".node").classed("selected", false);
+    nodeLayer.selectAll(".node").filter((d, i, all) => all[i].getAttribute("transform") === `translate(${pos.get(n.id).x},${pos.get(n.id).y})`).classed("selected", true);
+    const keep = subjectsOf(n);
+    let shown = 0;
+    rows.forEach((r) => { r.el.hidden = !keep.has(r.check.kind + "|" + r.check.subject); shown += r.el.hidden ? 0 : 1; });
+    scope.textContent = `${shown} of ${rows.length}, about ${n.label}`;
+    showAll.hidden = false;
+  }
+  showAll.addEventListener("click", reset);
+  reset();
+})();
+</script>
+{% endif %}
+{% endblock %}

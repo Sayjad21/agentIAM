@@ -21,12 +21,16 @@ import socket
 import uuid
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
 import pytest
 
 from agentiam_core.models import BudgetDimension
-from agentiam_pep.errors import ReservationInsufficientError, UnknownMandateError
+from agentiam_pep.errors import (
+    ReservationInsufficientError,
+    ShareCappedError,
+    UnknownMandateError,
+)
 from agentiam_pep.pool import LeaseGrant, LeasePool, LeasePoolRegistry, PoolSettings, PoolStatus
 
 if TYPE_CHECKING:
@@ -48,6 +52,8 @@ class FakeLedger:
         self.fail = fail
         #: Raise on acquire, as the deployed client does when the ledger cannot be reached.
         self.unreachable = False
+        #: Refuse as the ledger does a login that has drawn its share (BC-03).
+        self.capped = False
         self.gate: asyncio.Event | None = None
 
     async def acquire(
@@ -65,6 +71,8 @@ class FakeLedger:
         self.acquired.append(requested)
         if self.unreachable:
             raise ConnectionError("ledger unreachable")
+        if self.capped:
+            raise ShareCappedError("this login has drawn its share")
         if self.fail:
             return None
         granted = requested if self.available is None else min(requested, self.available)
@@ -290,6 +298,174 @@ class TestTopUp:
 
         assert pool.remaining(SPEND) == Decimal(20)
         assert pool.reserve(SPEND, Decimal(20)).amount == Decimal(20)
+
+
+class TestACappedLogin:
+    """BC-03, spec 04 §18.3: the ledger says this PEP has drawn its share; the pool is not spent."""
+
+    async def test_a_capped_top_up_is_retryable_not_mandate_exhausted(self) -> None:
+        ledger = FakeLedger(available=Decimal(1000))
+        pool = a_pool(ledger)
+        await pool.prime(SPEND)
+        pool.reserve(SPEND, Decimal(80))
+        ledger.capped = True
+        pool.check({SPEND: Decimal(50)})  # schedules the top-up as it refuses
+        await pool.drain()
+
+        verdict = pool.check({SPEND: Decimal(50)})
+        assert not verdict.ok
+        assert not verdict.mandate_exhausted
+        assert pool.share_capped >= 1
+        assert pool.acquire_failures == 0, "a capped login is not an outage"
+
+    async def test_a_capped_top_up_keeps_the_lease_it_has(self) -> None:
+        ledger = FakeLedger(available=Decimal(1000))
+        pool = a_pool(ledger)
+        await pool.prime(SPEND)
+        pool.reserve(SPEND, Decimal(80))
+        ledger.capped = True
+        await pool.drain()
+        assert pool.remaining(SPEND) == Decimal(20)
+        pool.reserve(SPEND, Decimal(20))  # what is left on it is still spendable
+
+    async def test_the_share_coming_back_serves_the_next_request(self) -> None:
+        ledger = FakeLedger(available=Decimal(1000))
+        pool = a_pool(ledger)
+        await pool.prime(SPEND)
+        pool.reserve(SPEND, Decimal(80))
+        ledger.capped = True
+        pool.check({SPEND: Decimal(50)})
+        await pool.drain()
+
+        ledger.capped = False  # earlier leases aged out of the window
+        pool.check({SPEND: Decimal(50)})
+        await pool.drain()
+        assert pool.check({SPEND: Decimal(50)}).ok
+
+
+class _Clock:
+    """A clock the test moves."""
+
+    def __init__(self) -> None:
+        self.t = NOW
+
+    def __call__(self) -> datetime:
+        return self.t
+
+    def advance(self, seconds: float) -> None:
+        self.t += timedelta(seconds=seconds)
+
+
+def an_adaptive_pool(ledger: FakeLedger, clock: _Clock, **over: Any) -> LeasePool:
+    over.setdefault("retire_wait", timedelta(milliseconds=20))
+    settings = PoolSettings(
+        pep_id="pep-1",
+        lease_size=Decimal(100),
+        ttl=timedelta(seconds=60),
+        skew=timedelta(seconds=5),
+        low_water=Decimal("0.25"),
+        adaptive=True,
+        **over,
+    )
+    return LeasePool(ledger, settings, mandate_id=MANDATE, now=clock)
+
+
+class TestAdaptiveSizing:
+    """BC-03, spec 04 §12: a lease sized from observed spend, not a constant."""
+
+    async def test_the_first_lease_is_lease_size_and_the_next_follows_the_spend(self) -> None:
+        ledger, clock = FakeLedger(), _Clock()
+        pool = an_adaptive_pool(ledger, clock)
+        await pool.prime(SPEND)
+        clock.advance(1)
+        pool.reserve(SPEND, Decimal(80))  # 80 a second; past the low-water mark
+        await pool.drain()
+        # 80 per second, times the 30 s horizon.
+        assert ledger.acquired == [Decimal(100), Decimal(2400)]
+
+    async def test_an_idle_lease_is_replaced_by_the_floor(self) -> None:
+        """Stranded budget is what fixed sizing costs at low load: an idle PEP asks for little."""
+        ledger, clock = FakeLedger(), _Clock()
+        pool = an_adaptive_pool(ledger, clock, min_lease=Decimal(10))
+        await pool.prime(SPEND)
+        clock.advance(56)  # inside the skew margin: the lease is stale, and nothing was spent
+        assert not pool.check({SPEND: Decimal(1)}).ok
+        await pool.drain()
+        assert ledger.acquired == [Decimal(100), Decimal(10)]
+
+    async def test_the_rate_is_an_ewma_over_replaced_leases(self) -> None:
+        ledger, clock = FakeLedger(), _Clock()
+        pool = an_adaptive_pool(ledger, clock)
+        await pool.prime(SPEND)
+        clock.advance(1)
+        pool.reserve(SPEND, Decimal(80))  # lease 1: 80 a second
+        await pool.drain()
+        clock.advance(2)
+        pool.reserve(SPEND, Decimal(1900))  # lease 2 (2,400): 950 a second
+        await pool.drain()
+        # alpha 0.5: 0.5 x 950 + 0.5 x 80 = 515 a second, times 30 s.
+        assert ledger.acquired[-1] == Decimal(15450)
+
+    async def test_max_lease_caps_a_request(self) -> None:
+        ledger, clock = FakeLedger(), _Clock()
+        pool = an_adaptive_pool(ledger, clock, max_lease=Decimal(500))
+        await pool.prime(SPEND)
+        clock.advance(1)
+        pool.reserve(SPEND, Decimal(80))
+        await pool.drain()
+        assert ledger.acquired[-1] == Decimal(500)
+
+    async def test_a_waiting_request_larger_than_the_estimate_still_wins(self) -> None:
+        ledger, clock = FakeLedger(), _Clock()
+        pool = an_adaptive_pool(ledger, clock, min_lease=Decimal(10))
+        await pool.prime(SPEND)
+        clock.advance(56)
+        assert not pool.check({SPEND: Decimal(300)}).ok
+        await pool.drain()
+        assert ledger.acquired[-1] == Decimal(300)
+
+    async def test_a_refused_top_up_does_not_count_the_lease_twice(self) -> None:
+        """The rate absorbs a lease when it is replaced, so a retried ask sees it once."""
+        ledger, clock = FakeLedger(), _Clock()
+        pool = an_adaptive_pool(ledger, clock)
+        await pool.prime(SPEND)
+        clock.advance(1)
+        ledger.unreachable = True
+        pool.reserve(SPEND, Decimal(80))
+        await pool.drain()
+        ledger.unreachable = False
+        pool.check({SPEND: Decimal(50)})  # refused, so it asks again
+        await pool.drain()
+        assert ledger.acquired[1:] == [Decimal(2400), Decimal(2400)]
+
+    async def test_fixed_sizing_is_still_the_default(self) -> None:
+        ledger, clock = FakeLedger(), _Clock()
+        assert PoolSettings(pep_id="pep-1").adaptive is False
+        settings = PoolSettings(
+            pep_id="pep-1", lease_size=Decimal(100), retire_wait=timedelta(milliseconds=20)
+        )
+        pool = LeasePool(ledger, settings, mandate_id=MANDATE, now=clock)
+        await pool.prime(SPEND)
+        clock.advance(1)
+        pool.reserve(SPEND, Decimal(80))
+        await pool.drain()
+        assert ledger.acquired == [Decimal(100), Decimal(100)]
+
+    @pytest.mark.parametrize(
+        ("field", "value"),
+        [
+            ("target_horizon", timedelta(0)),
+            ("ewma_alpha", Decimal(0)),
+            ("ewma_alpha", Decimal("1.5")),
+            ("min_lease", Decimal(0)),
+            ("max_lease", Decimal(50)),  # below the floor, which is lease_size (100) here
+        ],
+    )
+    def test_settings_refuse_a_sizing_that_cannot_work(self, field: str, value: object) -> None:
+        with pytest.raises(ValueError, match=field):
+            PoolSettings(
+                pep_id="pep-1", lease_size=Decimal(100), **cast("dict[str, Any]", {field: value})
+            )
 
 
 class TestBudgetOracle:
@@ -1035,6 +1211,26 @@ class TestLeasePoolRegistry:
 
         clock["t"] = NOW + timedelta(seconds=31)
         ledger.unknown.clear()  # the mandate has been funded since
+        assert registry.lookup(A) is PoolStatus.PENDING
+        await registry.drain()
+        assert isinstance(registry.lookup(A), LeasePool)
+
+    async def test_a_mandate_whose_first_acquire_is_capped_is_capped_not_exhausted(
+        self,
+    ) -> None:
+        """BC-03: this PEP has drawn its share; the mandate is not spent for anyone else."""
+        clock = {"t": NOW}
+        ledger = MandateLedger()
+        ledger.capped = True
+        registry = a_registry(ledger, clock=lambda: clock["t"], unknown_ttl=timedelta(seconds=30))
+        registry.lookup(A)
+        await registry.drain()
+        assert registry.lookup(A) is PoolStatus.CAPPED
+        await registry.drain()
+        assert ledger.asked == [A], "a capped PEP is not a stream of ACQUIREs either"
+
+        clock["t"] = NOW + timedelta(seconds=31)
+        ledger.capped = False
         assert registry.lookup(A) is PoolStatus.PENDING
         await registry.drain()
         assert isinstance(registry.lookup(A), LeasePool)

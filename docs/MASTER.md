@@ -45,7 +45,7 @@ Three things it does that existing systems do not:
 |---|---|---|
 | **Holder-side attenuation** | A parent mints a narrower child token offline, with no round trip to the issuer | [biscuit](https://www.biscuitsec.org/) tokens: Ed25519-signed, append-only blocks, embedded Datalog checks |
 | **Quantitative mandates** | Hard ceilings on spend, tool calls, rows read and wall-clock time, enforced under concurrency and network partition | A lease protocol: the ledger hands each enforcement point a TTL-bounded slice of the budget, so no request waits on the network |
-| **Chain of custody** | Every decision traces to the human, the task, the agent chain and the exact caveat that allowed or refused it | A hash-chained audit ledger in Postgres, with a verifier that detects edits, deletions, reordering and truncation |
+| **Chain of custody** | Every decision traces to the human, the task, the agent chain and the exact caveat that allowed or refused it | A hash-chained audit ledger in Postgres, each record signed by the PEP that wrote it and sealed into signed Merkle checkpoints; one exported file proves a payment's custody offline, with one public key |
 
 **Context.** AgentIAM is the team's BIIN submission. It goes on to APICTA in Jakarta,
 **7–11 December 2026**. Its IP statement is *100% own development, all core code original*
@@ -162,10 +162,10 @@ and model training beyond a small classifier.
 
 | | |
 |---|---|
-| **Tickets** | 49 of the 53 in-scope tickets done. T-057 (demo scripting) is partly done; T-058 (failure drills), T-059 (submission package) and T-061 (reduced OSS release) are left. 8 deferred. Detail in [`STATUS.md`](STATUS.md) §2 |
+| **Tickets** | 50 of the 54 in-scope tickets done (T-015 in BC-03). T-057 (demo scripting) is partly done; T-058 (failure drills), T-059 (submission package) and T-061 (reduced OSS release) are left. 8 deferred. Detail in [`STATUS.md`](STATUS.md) §2 |
 | **Tests** | 3,567 collected (unit, property, integration, e2e, security, chaos, perf); `make check` runs 3,178 |
-| **Specs** | 10, all written before their code |
-| **ADRs** | 84 in `DECISIONS.md` |
+| **Specs** | 11, all written before their code |
+| **ADRs** | 90 in `DECISIONS.md` |
 | **CI** | Lint, types and tests with the NFR-1 benchmark; integration; e2e; nightly chaos; core purity; evidence pack; compose health; the full demo stack (NFR-8); security scan |
 
 The sprint is [`APICTA_TICKETS.md`](APICTA_TICKETS.md): nine tickets, all done as of 2026-10-18, that wired up
@@ -187,7 +187,6 @@ Deferred from the original 61-ticket plan, each with a resumption trigger in `PL
 | Ticket | What | Why it was deferred |
 |---|---|---|
 | T-010 | Token reference for oversized chains | **Measured unreachable**: a depth-8 token is 4,892 chars, 60% of the 8 KB limit. Stays deferred until `max_depth` > ~16 |
-| T-015 | Adaptive lease sizing | Fixed leases behave the same for the demo |
 | T-034 | Drift dataset (2,000+ labelled pairs) | Weeks of human labelling |
 | T-035 | Calibrated ML drift classifier | Needs T-034 |
 | T-041 / T-042 | MCP gateway and scope extractor | The HTTP PEP proves the pipeline; MCP is the adoption path. `tools/call` extraction is built (APICTA-06); the gateway half — `initialize`, filtered `tools/list`, SSE — is not |
@@ -221,7 +220,6 @@ Summarised from [`STATUS.md`](STATUS.md) §4, which has the impact and the fix f
 | 28 | Agent roles are a static JSON file read at boot |
 | 21 | A partitioned PEP cannot shut down, and a timeout does not bound it |
 | 1 | No PEP-side clock-skew refusal (TM-22's open half) |
-| 8 | `ACQUIRE` does not clamp by `max_fraction` |
 | 6 | Assumption A1 (biscuit scopes block facts) is only partly pinned by a test |
 | 14 | Coverage is reported but not gated |
 | 12 | No HTTP trailer support in any layer (httpx, Starlette, uvicorn) |
@@ -320,8 +318,9 @@ self-contained HTML file, [`evidence/evidence-pack.html`](evidence/evidence-pack
 
 ## 7. How the demo is run
 
-`DEMO.md` is the *intended* 10-minute script with eight beats. This section is what is
-actually run on the stack today and what each step shows. The operator's detail, with exact
+`DEMO.md` is the Builders Congress runbook: a 3-minute video and a 10-minute live run of nine
+beats, each one command or one page (BC-08). This section is what is actually run on the stack
+today and what each step shows. The operator's detail, with exact
 output, is in [`RUNNING.md`](RUNNING.md).
 
 ### 7.1 Bring-up
@@ -489,6 +488,21 @@ CLI: `scripts/verify_audit_chain.py` (*"chain intact: N record(s) verified"*, or
 From `/audit`, the custody view answers *"who authorized this payment?"*: human → task → agent
 chain → the caveat that allowed or refused it.
 
+**Signed custody (BC-06, spec 12).** `/custody` picks a payment and draws its custody as a graph:
+person → agents → decisions → the PEP that signed each record and the checkpoint that sealed
+it → the audit key. Every edge is a check the offline verifier also runs, and the banner counts
+them. *Download bundle* gives the file; `make demo-custody` exports the newest approved
+payment, verifies it with the published `audit_public_key.hex` and no database, changes one
+byte, and shows the verifier name the PEP signature that no longer holds.
+
+**Taint (BC-07, spec 13).** `make demo-taint` runs it: `agt-doc-reader` reads `inv_005`, a
+bank-change notice naming `offshore-acct-99`; `agt-payer`, which may pay, pays that account,
+and the PEP escalates with `TAINTED_ARGUMENT`, naming the read the payee came from. The
+identity tree rings every agent that read untrusted content, fills the payer orange, and draws
+an orange edge from reader to payer, two siblings with no edge between them in the delegation
+tree. On `/escalations` the approval shows the payee it will pin; approved, the payer pays it,
+and the same token sent with another payee is refused with `PINNED_ARGUMENT_MISMATCH`.
+
 ### 7.7 Supporting checks and reset
 
 ```bash
@@ -504,18 +518,23 @@ make demo-reset   # wipe every demo volume (DB, secrets, Keycloak) and come back
 The audit chain is append-only, so a rehearsal leaves decisions, spend and escalations behind.
 Run `demo-reset` before the real presentation.
 
-### 7.8 What the eight beats in `DEMO.md` can and cannot show today
+### 7.8 What the beats in `DEMO.md` can and cannot show today
+
+`DEMO.md` is the Builders Congress runbook since BC-08: a 3-minute video and a 10-minute live run,
+every beat one command or one page. Rehearsed on the demo stack 2026-12-04.
 
 | Beat | Today |
 |---|---|
-| 1 Human approves a task | **Yes** — a signed-in approver starts a task on `/run`, issued its own mandate, and the task card shows the intent hash its root token binds. `demo-seed` seeds the scripted one |
-| 2 Tree grows | **Yes** — the paced `demo-seed` |
-| 3 Least privilege | **Yes** — `SCOPE_ATTENUATED_AWAY`, with the caveat named; `make demo-agent` shows it as a live model's prompt injection. Recorded latency ~1–2 ms, not 0.4 ms (gap 35) |
-| 4 Judge sets the ceiling | **Yes** — sign in as an approver, start a task on `/run` with a ceiling: it is issued its own mandate whose pool *is* that ceiling, shown as its own gauge on `/budgets` (measured live: ৳15,000 task, ৳1,000 spent on its own row). The concurrent hard-stop half is `make demo-conc` |
-| 5 Judge writes policy in English | **Yes**, online or offline — measured live: model compile 2.4 s / offline 0.1 s, activate, PEP enforcing ~16 ms later. A rule that would break an approved workflow is refused with the cases it breaks |
-| 6 Goal drift | Needs the Ollama profile; rule-based v0 only |
+| 1 A person approves a task | **Yes** — a signed-in approver starts a task on `/run`, issued its own mandate, and the task card shows the intent hash its root token binds. `demo-seed` seeds the scripted one |
+| 2 The tree grows | **Yes** — the paced `demo-seed` |
+| 3 Least privilege against an injection | **Yes** — `SCOPE_ATTENUATED_AWAY`, with the caveat named; `make demo-agent` shows it as a live model's prompt injection (needs an LLM backend). Recorded latency ~1–2 ms, not 0.4 ms (gap 35) |
+| 4 The judge sets the ceiling | **Yes** — a task started on `/run` with a ceiling gets its own mandate and gauge; `make demo-conc` is the three-PEP hard stop |
+| 5 The bank-change invoice | **Yes** — `make demo-taint` (BC-07): escalation naming the read, the tree overlay, the pinned approval, the refused swap. All five steps `ok` on the stack |
+| 6 The judge writes a policy in English | **Yes**, online or offline — model compile 2.4 s / offline 0.1 s, activate, PEP enforcing ~16 ms later. A rule that would break an approved workflow is refused with the cases it breaks |
 | 7 Revocation | **Yes** — sign in as Tanvir, open an agent in `/identity-tree`, revoke; the branch turns red. The toast shows the control plane's save-and-publish time, not PEP propagation |
-| 8 Chain of custody + tamper | **Yes** — custody view, Verify chain, `demo-tamper` |
+| 8 A hijacked PEP | **Yes** — `make demo-hijack`: 12 of 12 attempts refused or capped, the books unchanged |
+| 9 Custody, offline | **Yes** — `make demo-custody` and `verify_custody.py` on the host. Needs a volume reset since BC-06: records from before migration `0014` are reported unsigned (`DEMO.md` F-12) |
+| Goal drift | **Not a beat.** Needs the Ollama profile; rule-based v0 only |
 
 ---
 
@@ -530,15 +549,32 @@ From the 2026-10-16 audit ([`STATUS.md`](STATUS.md) §3). Until each one is wire
 | The overview's "Real-Time Enforcement Radar" or its ✓ guarantees | Placeholder data and static ticks (gaps 39, 40); show `/decisions` and `/audit`'s *Verify chain* instead |
 | "One URL change to install" (MCP) | Only `tools/call` is mapped. A stock MCP client sends `initialize` first and the PEP refuses it as unmapped |
 | "mTLS in place" | No TLS between any services |
-| "Signed audit checkpoints" | No checkpoints or signatures exist yet |
+| "Signed audit checkpoints" without "every 60 s" | A record written after the last seal is not covered until the next one (spec 12 §9 row 2). Say *sealed every minute and before every export* |
+| "Tamper-proof audit" | Anyone holding both the database and the audit key can forge everything. Say *tamper-evident to anyone without the audit key, checkable offline* (spec 12 §9 row 3) |
 | "Model-checked lease protocol" | 400 random interleavings in an uncommitted script |
 | "Open source" | Only once the repository is public |
 | "Meets NFR-2" / "drift FPR < 5%" | Neither has been established |
+| "A hijacked PEP cannot spend more than its slice", without "from the ledger" | It can still call its own upstream tool directly with that tool's credentials; the ledger never sees it (ADR-085). The bound is on the books |
+| "…its slice of the pools it serves" | A PEP login can lease from every pool of a mandate that has not expired: `ledger_acquire` takes any mandate id (spec 11 §4.1, spec 04 §18.5). Its bound is one slice of each |
+| "AgentIAM beats every baseline" | Under a one-hour burst no share beats the static split on both loss and refusals, and the deployed 25% share loses more in the first hour than the static split does on every profile (`benchmarks/exposure.md`) |
+| "Leases save ledger round trips" | At the measured load the 60 s lease's renewals make 240 round trips per PEP-hour against a per-call check's 57. Say instead that no request waits on the ledger |
+| "An agent can lose at most its ceiling" | The spend ceiling is checked per call, so a ৳5,000 token can make many ৳5,000 calls. Quote the exposure figure, which is bounded by the pool and the draw rate (spec 11 §3) |
 
 **Do say**, because it is measured: the decision is 0.43 ms p99 in process; the budget held in
 every chaos run and the sibling race; audit tampering is detected; the full stack comes up in
 20 s; and we found and fixed our own double-spend bug (gap 23) because the chaos suite looked
-for it.
+for it. Since BC-01: a hijacked PEP's own database login cannot raise a ceiling, erase spend,
+write itself a lease, release a neighbour's lease, approve an escalation or rewrite the audit
+trail — Postgres refuses each (`make demo-hijack`, `tests/integration/test_pep_db_role.py`).
+What it can still do is lease through `ledger_acquire`, and since BC-03 that draws at most
+a quarter of each pool per hour by default (`max_fraction`, `share_window`, set per mandate): Postgres answers `capped` past it.
+Since BC-04: before an attack, the console states each agent's and each PEP login's worst case
+as an upper bound with its rule and assumptions, and the PEP figure is tight — `make
+demo-hijack` predicts it, attacks, and moves exactly that amount
+(`tests/integration/test_exposure.py`). Since BC-05: against the designs it replaces, on one
+seeded trace, every shared design without a cap loses 77–87% of the pool to one compromised
+PEP in the first hour, and a 10% share loses 10% and refuses nothing on even and skewed demand
+(`benchmarks/exposure.md`; the model agrees with Postgres decision for decision).
 
 ---
 
@@ -547,10 +583,10 @@ for it.
 | For | Read |
 |---|---|
 | What to build | [`PLAN.md`](PLAN.md) (§3 architecture, §6 protocols, §21 deferred) |
-| What is left | [`APICTA_TICKETS.md`](APICTA_TICKETS.md) (the sprint), [`STATUS.md`](STATUS.md) §2 and §5 |
+| What is left | [`BUILDER_TICKETS.md`](BUILDER_TICKETS.md) (the sprint), [`STATUS.md`](STATUS.md) §2 and §5 |
 | Status and gaps | [`STATUS.md`](STATUS.md) |
-| Why each decision was made | [`DECISIONS.md`](DECISIONS.md) — 81 ADRs |
-| Exact protocol contracts | [`specs/`](specs/) 01–10 |
+| Why each decision was made | [`DECISIONS.md`](DECISIONS.md) — 91 ADRs |
+| Exact protocol contracts | [`specs/`](specs/) 01–11 |
 | Running the stack by hand | [`RUNNING.md`](RUNNING.md) |
 | The presentation script and judge handling | [`DEMO.md`](DEMO.md) |
 | A guided tour for newcomers | [`learn/00-start-here.md`](learn/00-start-here.md) |

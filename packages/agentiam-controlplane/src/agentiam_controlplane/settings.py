@@ -231,6 +231,56 @@ class PolicyPublishingSettings:
 
 
 @dataclass(frozen=True, slots=True)
+class AuditSigningSettings:
+    """The audit service key and how often it seals — spec 12 §2, §4.3, BC-06.
+
+    A fourth key, apart from the root token key and the bundle-signing key, for the reason
+    `PolicyPublishingSettings` gives: a stolen policy key must not become a forged audit trail,
+    nor a stolen audit key a policy change. `PLAN.md` §6.8 names it "the audit service key".
+    Its public half (`audit_public_key.hex`) is the auditor's one trust anchor.
+    """
+
+    signing_key: Ed25519PrivateKey
+    seal_interval_s: float = 60.0
+
+    @classmethod
+    def from_env(cls) -> AuditSigningSettings | None:
+        """Build from `AGENTIAM_CONTROLPLANE_AUDIT_SIGNING_KEY_PATH` and `..._SEAL_INTERVAL_S`.
+
+        Returns:
+            `None` when no key is configured: nothing is sealed or attested, and the custody
+            routes answer 503 saying so.
+
+        Raises:
+            ValueError: The key file is unreadable or not 32 bytes of hex, or the interval is
+                not a number.
+        """
+        key_path = os.environ.get(f"{ENV_PREFIX}AUDIT_SIGNING_KEY_PATH", "").strip()
+        if not key_path:
+            return None
+        try:
+            key_bytes = bytes.fromhex(Path(key_path).read_text(encoding="utf-8").strip())
+        except OSError as exc:
+            raise ValueError(f"{ENV_PREFIX}AUDIT_SIGNING_KEY_PATH is unreadable: {exc}") from exc
+        except ValueError as exc:
+            raise ValueError(f"{ENV_PREFIX}AUDIT_SIGNING_KEY_PATH does not hold hex") from exc
+        if len(key_bytes) != 32:
+            raise ValueError(
+                f"{ENV_PREFIX}AUDIT_SIGNING_KEY_PATH must hold 32 bytes (64 hex characters), "
+                f"got {len(key_bytes)}"
+            )
+        raw_interval = os.environ.get(f"{ENV_PREFIX}SEAL_INTERVAL_S", "").strip()
+        try:
+            interval = float(raw_interval) if raw_interval else 60.0
+        except ValueError as exc:
+            raise ValueError(f"{ENV_PREFIX}SEAL_INTERVAL_S must be a number of seconds") from exc
+        return cls(
+            signing_key=Ed25519PrivateKey.from_private_bytes(key_bytes),
+            seal_interval_s=interval,
+        )
+
+
+@dataclass(frozen=True, slots=True)
 class OIDCSettings:
     """What the console's login/callback/logout routes need to talk to Keycloak — T-043.
 

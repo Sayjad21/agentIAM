@@ -13,6 +13,7 @@ from typing import TYPE_CHECKING
 from agentiam_controlplane.db.escalations import create
 
 if TYPE_CHECKING:
+    from collections.abc import Mapping
     from datetime import datetime, timedelta
     from decimal import Decimal
     from uuid import UUID
@@ -46,6 +47,7 @@ class LedgerEscalationSink:
         ttl: timedelta,
         mandate_id: UUID | None = None,
         agent_path: tuple[str, ...] | None = None,
+        pinned_args: Mapping[str, str] | None = None,
     ) -> Escalation:
         """Persist a new pending escalation and return it, id included."""
         async with self._session_factory() as session:
@@ -63,4 +65,5 @@ class LedgerEscalationSink:
                 ttl=ttl,
                 mandate_id=mandate_id,
                 agent_path=agent_path,
+                pinned_args=pinned_args,
             )

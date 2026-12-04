@@ -84,3 +84,6 @@ desktop.ini
 # still hold the handle, the unlink fails, and `git add -A` would sweep a scratch file into
 # the evidence folder. Observed once after a run whose py-spy step failed.
 docs/benchmarks/.perf-profile-*
+
+# `make demo-custody` writes the exported bundle and its one-byte-changed copy here.
+custody-demo/

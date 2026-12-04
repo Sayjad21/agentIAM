@@ -201,6 +201,9 @@ async def _ensure_budget(database_url: str) -> bool:
     try:
         factory = make_session_factory(engine)
         async with factory() as session, session.begin():
+            # Before the early return, so a stack seeded before BC-04 learns which task the
+            # mandate is for: the exposure graph finds a task's pool through it (spec 11).
+            await ensure_row(session, DEMO_MANDATE_ID, now=datetime.now(UTC), task_id=DEMO_TASK_ID)
             existing = await session.execute(
                 select(BudgetRow).where(
                     BudgetRow.mandate_id == DEMO_MANDATE_ID,
@@ -210,7 +213,6 @@ async def _ensure_budget(database_url: str) -> bool:
             )
             if existing.scalar_one_or_none() is not None:
                 return False
-            await ensure_row(session, DEMO_MANDATE_ID, now=datetime.now(UTC))
             session.add(
                 BudgetRow(
                     mandate_id=DEMO_MANDATE_ID,

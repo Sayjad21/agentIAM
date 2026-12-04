@@ -45,6 +45,7 @@ if TYPE_CHECKING:
 
     from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+    from agentiam_core.custody import RecordSigner
     from agentiam_core.models import DecisionRecord
 
 logger = logging.getLogger(__name__)
@@ -56,11 +57,22 @@ _PERMANENT = (DataError, IntegrityError, ProgrammingError)
 
 
 class LedgerAuditSink:
-    """Appends batches to the audit chain, one session per batch."""
+    """Appends batches to the audit chain, one session per batch.
 
-    def __init__(self, session_factory: async_sessionmaker[AsyncSession]) -> None:
+    With a `signer`, every record is signed here, in the PEP's process, by the key it generated
+    at boot and registered under its login (spec 12 §3). This is the drain task, off the request
+    path, so signing never touches `decide()`'s latency.
+    """
+
+    def __init__(
+        self,
+        session_factory: async_sessionmaker[AsyncSession],
+        *,
+        signer: RecordSigner | None = None,
+    ) -> None:
         """Hold the factory; a session is taken per write and released after."""
         self._session_factory = session_factory
+        self._signer = signer
         self.rejected_batches = 0
 
     async def write(self, batch: Sequence[DecisionRecord]) -> None:
@@ -74,7 +86,7 @@ class LedgerAuditSink:
         """
         try:
             async with self._session_factory() as session:
-                await append(session, batch)
+                await append(session, batch, signer=self._signer)
         except _PERMANENT as exc:
             self.rejected_batches += 1
             logger.error("audit batch of %d record(s) can never be written: %s", len(batch), exc)

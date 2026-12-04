@@ -16,6 +16,10 @@ Four numbers, and the fourth is the one a judge will look at:
    deferred) — the number that would tell you.
 4. **Invariant checker status.** T-016's sweep, run live, as one boolean plus the
    violations. `PLAN.md` calls this "the single most persuasive thing in the demo".
+5. **Each PEP login's share** (BC-03, spec 04 §18.3). Per pool and per login: what it has
+   drawn in the share window, against its fixed share, and the size of the lease it holds
+   now. The share is the line a hijacked PEP cannot cross; the lease size is what adaptive
+   sizing moves under it.
 
 Money stays `Decimal` end to end and is serialised as a string, never a float (Rule 4). A
 gauge that rounded through binary floating point would be a gauge of the wrong number.
@@ -26,10 +30,10 @@ from __future__ import annotations
 import uuid
 from dataclasses import dataclass
 from datetime import datetime, timedelta
-from decimal import Decimal
+from decimal import ROUND_DOWN, Decimal
 from typing import TYPE_CHECKING, Any
 
-from sqlalchemy import func, select
+from sqlalchemy import func, select, text
 
 from agentiam_controlplane.db.invariants import check_in_session
 from agentiam_controlplane.db.models import BudgetRow, LeaseRow
@@ -38,7 +42,7 @@ from agentiam_core.models import LeaseState
 if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession
 
-__all__ = ["Dashboard", "MandateGauge", "build_dashboard"]
+__all__ = ["Dashboard", "LoginShare", "MandateGauge", "build_dashboard"]
 
 #: The window the top-up rate is measured over. One minute reads naturally ("12 top-ups a
 #: minute") and is short enough that the demo's three concurrent agents move it visibly.
@@ -60,6 +64,37 @@ def _ratio(part: Decimal, whole: Decimal) -> str:
 
 
 @dataclass(frozen=True, slots=True)
+class LoginShare:
+    """One database login's draw on one pool — spec 04 §18.3, as `ledger_acquire` counts it."""
+
+    holder: str
+    #: The labels this login's leases carry (`pep_id`), for the operator who knows PEPs by name.
+    pep_ids: tuple[str, ...]
+    active_leases: int
+    #: Outstanding on its active leases: what it could still settle right now.
+    holding: Decimal
+    #: Active leases at `granted`, plus leases closed inside the window at `settled`.
+    drawn: Decimal
+    #: Its newest active lease's grant: the size its PEP last asked for and got.
+    lease_size: Decimal
+    #: The schema owner (or a superuser): not capped, because it can write `budgets` anyway.
+    exempt: bool
+
+    def as_dict(self, share: Decimal) -> dict[str, Any]:
+        """JSON-ready, with the fraction of `share` drawn."""
+        return {
+            "holder": self.holder,
+            "pep_ids": list(self.pep_ids),
+            "active_leases": self.active_leases,
+            "holding": str(self.holding),
+            "drawn": str(self.drawn),
+            "lease_size": str(self.lease_size),
+            "exempt": self.exempt,
+            "drawn_fraction": _ratio(self.drawn, share),
+        }
+
+
+@dataclass(frozen=True, slots=True)
 class MandateGauge:
     """One pool's spend picture, plus how well its leases are being used."""
 
@@ -76,6 +111,11 @@ class MandateGauge:
     active_leases: int
     lease_granted: Decimal
     lease_settled: Decimal
+    #: The most one PEP login may draw per `share_window`: `max_fraction * total`, truncated
+    #: to the ledger's four places as `ledger_acquire` does.
+    share: Decimal = _ZERO
+    share_window_seconds: float = 0.0
+    logins: tuple[LoginShare, ...] = ()
 
     def as_dict(self) -> dict[str, Any]:
         """JSON-ready. Every amount a string — Rule 4 reaches the wire, not just the DB."""
@@ -95,6 +135,9 @@ class MandateGauge:
             # Of what is held, how much has been spent. Distinct from `spend_fraction`:
             # this one exposes stranding, which the spend gauge cannot see.
             "lease_utilization": _ratio(self.lease_settled, self.lease_granted),
+            "share": str(self.share),
+            "share_window_seconds": self.share_window_seconds,
+            "logins": [login.as_dict(self.share) for login in self.logins],
         }
 
 
@@ -129,6 +172,51 @@ class Dashboard:
             "violations": list(self.violations),
             "check_duration_ms": round(self.check_duration_ms, 2),
         }
+
+
+async def _login_shares(session: AsyncSession) -> dict[uuid.UUID, tuple[LoginShare, ...]]:
+    """Every pool's draw per login, on the ledger's clock — the sum `ledger_acquire` makes."""
+    rows = (
+        await session.execute(
+            text(
+                """
+                SELECT l.budget_id, l.holder,
+                       array_agg(DISTINCT l.pep_id) AS pep_ids,
+                       count(*) FILTER (WHERE l.state = 'active') AS active,
+                       coalesce(sum(l.granted - l.settled)
+                                FILTER (WHERE l.state = 'active'), 0) AS holding,
+                       coalesce(sum(CASE WHEN l.state = 'active' THEN l.granted
+                                         ELSE l.settled END), 0) AS drawn,
+                       coalesce((array_agg(l.granted ORDER BY l.granted_at DESC)
+                                 FILTER (WHERE l.state = 'active'))[1], 0) AS lease_size,
+                       l.holder = current_user
+                         OR coalesce((SELECT r.rolsuper FROM pg_catalog.pg_roles r
+                                      WHERE r.rolname = l.holder), false) AS exempt
+                  FROM leases l
+                  JOIN budgets b ON b.id = l.budget_id
+                 WHERE b.parent_budget_id IS NULL
+                   AND (l.state = 'active'
+                        OR l.closed_at > clock_timestamp() - b.share_window)
+                 GROUP BY l.budget_id, l.holder
+                 ORDER BY l.budget_id, l.holder
+                """
+            )
+        )
+    ).all()
+    shares: dict[uuid.UUID, list[LoginShare]] = {}
+    for row in rows:
+        shares.setdefault(row.budget_id, []).append(
+            LoginShare(
+                holder=row.holder,
+                pep_ids=tuple(sorted(row.pep_ids)),
+                active_leases=int(row.active),
+                holding=Decimal(row.holding),
+                drawn=Decimal(row.drawn),
+                lease_size=Decimal(row.lease_size),
+                exempt=bool(row.exempt),
+            )
+        )
+    return {budget_id: tuple(logins) for budget_id, logins in shares.items()}
 
 
 async def build_dashboard(
@@ -170,6 +258,7 @@ async def build_dashboard(
         )
     ).all()
     by_budget = {row.budget_id: row for row in lease_rows}
+    shares = await _login_shares(session)
 
     gauges: list[MandateGauge] = []
     for pool in pools:
@@ -187,6 +276,11 @@ async def build_dashboard(
                 active_leases=int(leases.n) if leases else 0,
                 lease_granted=leases.granted if leases else _ZERO,
                 lease_settled=leases.settled if leases else _ZERO,
+                share=(pool.max_fraction * pool.total).quantize(
+                    Decimal("0.0001"), rounding=ROUND_DOWN
+                ),
+                share_window_seconds=pool.share_window.total_seconds(),
+                logins=shares.get(pool.id, ()),
             )
         )
 

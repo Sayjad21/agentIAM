@@ -42,6 +42,9 @@ class ReasonCode(StrEnum):
     ARG_PREDICATE_FAILED = "ARG_PREDICATE_FAILED"
     DEPTH_EXCEEDED = "DEPTH_EXCEEDED"
     INTENT_MISMATCH = "INTENT_MISMATCH"
+    #: The token was approved for one value of an argument and the request names another, or
+    #: none (spec 13 §6, BC-07). Only an approval's elevated token carries a pin.
+    PINNED_ARGUMENT_MISMATCH = "PINNED_ARGUMENT_MISMATCH"
 
     # budget
     BUDGET_EXHAUSTED_MANDATE = "BUDGET_EXHAUSTED_MANDATE"
@@ -58,6 +61,12 @@ class ReasonCode(StrEnum):
     POLICY_BUNDLE_STALE = "POLICY_BUNDLE_STALE"
     DRIFT_ESCALATION = "DRIFT_ESCALATION"
     APPROVAL_REQUIRED = "APPROVAL_REQUIRED"
+    #: A sink argument's value came from untrusted content and nothing trusted vouches for it
+    #: (spec 13 §5, BC-07). Escalates: a vendor that really changed banks looks the same.
+    TAINTED_ARGUMENT = "TAINTED_ARGUMENT"
+    #: The task has an untrusted read the PEP could not see into, or this PEP's taint state
+    #: is stale, so no sink in it can be cleared (spec 13 §3, §7). Escalates.
+    TAINT_UNKNOWN = "TAINT_UNKNOWN"
 
     # infrastructure
     CONTROL_PLANE_UNAVAILABLE_FAIL_CLOSED = "CONTROL_PLANE_UNAVAILABLE_FAIL_CLOSED"

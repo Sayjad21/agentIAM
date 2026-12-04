@@ -152,9 +152,9 @@ structure.
 | # | Limitation | Bound |
 |---|---|---|
 | 1 | **Head truncation is undetectable from the chain alone** | §5. `audit_chain_head.last_seq` is the independent witness; the verifier compares it with `max(seq)` and reports a mismatch |
-| 2 | Whoever can write the table can also rewrite `audit_chain_head` | A database superuser can forge a consistent chain. Defence is operational — restricted credentials, WAL archiving — not cryptographic. External anchoring (publishing the head hash somewhere the operator does not control) is future work |
-| 3 | No signature on records | The chain proves *integrity*, not *origin*. A record's `pep_id` is asserted, not authenticated. Signing per-PEP is future work and would want the same key rotation story as spec 01 §8 |
-| 4 | Verification is O(n) | Fine at demo and pilot scale. A Merkle tree would give O(log n) inclusion proofs; unnecessary until someone needs to prove one record without shipping the whole chain |
+| 2 | Whoever can write the table can also rewrite `audit_chain_head` | **Narrowed by spec 12 §4 (BC-06).** Anything sealed in a checkpoint signed by the audit service key can no longer be rewritten consistently: `verify_audit_chain.py --audit-key` names the checkpoint whose root no longer matches. What is still open: records after the last seal (one interval, 60 s by default), and an attacker holding both the database and the audit key. External anchoring stays future work (spec 12 §9 row 3) |
+| 3 | No signature on records | **Closed by spec 12 §3 (BC-06).** Each PEP signs every record with an in-memory Ed25519 key registered under its own database login, so a record claiming another PEP's `pep_id` fails verification. Records written before BC-06 are reported as unsigned, never as verified |
+| 4 | Verification is O(n) | **Closed for one record by spec 12 §4.2 (BC-06).** A record is proved by an RFC 9162 Merkle path of ⌈log₂ k⌉ hashes to a signed checkpoint, and the custody bundle carries exactly that. The full-chain walk is still O(n) |
 
 ---
 

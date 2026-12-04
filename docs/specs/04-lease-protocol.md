@@ -517,25 +517,45 @@ clean chaos run. A non-zero count is a signal, not noise.
 
 ## 12. Lease sizing
 
-**Current: fixed size.** Adaptive sizing is deferred (T-015, `PLAN.md` §21 item 15), and the
-algorithm is specified here so the deferral is a scheduling choice rather than an unanswered
-question.
+Two halves, in two places, since BC-03 (T-015, ADR-087). **The PEP asks** for what its observed
+spend needs; **the ledger caps** what any one login may draw, whatever it asks.
 
 ```
-lease = clamp(EWMA(spend_rate) × target_horizon, min_lease, max_fraction × available)
+PEP:     request = max(clamp(EWMA(spend_rate) × target_horizon, min_lease, max_lease), wanted)
+ledger:  grant   = min(request, available, max_fraction × total − draw(login, share_window))
 ```
 
-| Parameter | Default | Rationale |
-|---|---|---|
-| `target_horizon` | 30 s | Lease covers ~30 s of observed spend |
-| `min_lease` | one typical call | Below this, every call is a network round-trip |
-| `max_fraction` | 0.25 | No single PEP may strand more than a quarter of the pool |
-| `ttl` | 60 s | With `S = 5 s`, a 55 s usable window |
-| `S` (skew allowance) | 5 s | NTP-synced hosts; see §9.2 |
-| reap interval | `ttl / 4` = 15 s | Bounds reclaim latency |
+`wanted` is §4.1a's waiting request. `draw` is §18.3's. The cap is the ledger's, not the
+PEP's, so a PEP that asks around it is still clamped. An earlier draft put
+`max_fraction × available` in the PEP's formula, where a compromised PEP would simply skip it.
 
-All MUST be configurable. `max_fraction` is the parameter that bounds the blast radius of a
-crash: it is what makes the stranded-budget limitation quantifiable rather than open-ended.
+| Parameter | Default | Where | Rationale |
+|---|---|---|---|
+| `target_horizon` | 30 s | PEP | A lease covers ~30 s of observed spend |
+| `min_lease` | `lease_size` | PEP | Below this, every call is a network round-trip |
+| `max_lease` | none | PEP | An operator's ceiling on any one request |
+| EWMA `alpha` | 0.5 | PEP | Weight of the newest lease's rate |
+| `max_fraction` | 0.25 | `budgets` row | No one login may draw more than a quarter of the pool per window |
+| `share_window` | 1 hour | `budgets` row | The window `draw` is counted over (§18.3) |
+| `ttl` | 60 s | PEP | With `S = 5 s`, a 55 s usable window |
+| `S` (skew allowance) | 5 s | both | NTP-synced hosts; see §9.2 |
+| reap interval | `ttl / 4` = 15 s | control plane | Bounds reclaim latency |
+
+All MUST be configurable. **Fixed sizing is the default (`adaptive = false`), because BC-03's
+measurement says so** (`docs/benchmarks/lease-sizing.md`, three PEPs on one pool). Against
+fixed 5,000 under steady load, these defaults make 6 round trips instead of 33 and strand
+11.3× the budget; under bursts, 8 instead of 90 and 57.6×. A 5 s horizon strands 1.9× and
+8.8×. None refused more, and none was better on all three measures. On loopback an
+`ACQUIRE` costs milliseconds, so the round trips saved are worth less than the budget
+stranded; over a slow network the trade may differ, and that is not measured. `max_fraction` is the parameter that bounds the blast radius of a
+crash *and* of a compromise; §18.3 states what it bounds.
+
+**The cap's cost.** A login is never granted more than `max_fraction × total` at once, so a
+single payment larger than that cannot pass through a capped PEP. An operator sets
+`max_fraction` at least as large as the biggest single payment the mandate must allow, and no
+larger than that needs: BC-05 measured a 10% share losing less than a static split and refusing
+nothing under steady demand, where 25% loses more than the static split in the first hour
+(`docs/benchmarks/exposure.md`, ADR-087's revisit). The default stays at 0.25.
 
 ---
 
@@ -708,3 +728,132 @@ concurrent siblings and not.
 The same window governs the decision-record emitter (T-022), for the same reasons and with a
 looser constraint — an audit record has no reap deadline. Sharing the numbers means one thing
 to tune rather than two.
+
+---
+
+## 18. Where the guards run: the PEP's database boundary (BC-01, ADR-085)
+
+§6 proves safety for a PEP that follows the protocol and lies about amounts. That proof binds
+the deployment only if the PEP **cannot do anything else** to the ledger. Until BC-01 every PEP
+connected as the schema owner, so G1–G4 ran in the PEP's own process and a compromised PEP
+could skip them: raise `total`, set `committed = 0`, or delete the audit chain.
+
+### 18.1 Rule
+
+1. **`ACQUIRE`, `RELEASE` and `LEDGER_COMMIT` run inside Postgres**, as `SECURITY DEFINER`
+   functions owned by the schema owner: `ledger_acquire`, `ledger_release`,
+   `ledger_commit_batch`. They are the §4.1, §4.5 and §4.4 pseudocode, guards included, and
+   the only route a PEP has to `budgets`, `leases`, `reservations` and
+   `reconciliation_anomalies`. `REAP` and `REVOKE` share `ledger_retire`, which no PEP may call.
+2. **A PEP is a database login.** Each PEP instance connects as its own login, a member of the
+   group role `agentiam_pep`. The group holds `EXECUTE` on the three functions and no
+   `INSERT`, `UPDATE` or `DELETE` on the ledger tables.
+3. **A lease belongs to the login that acquired it.** `ACQUIRE` records `leases.holder =
+   session_user`. `RELEASE` and `LEDGER_COMMIT` refuse a lease another login holds
+   (`insufficient_privilege`). The schema owner and superusers are exempt: they run the
+   reaper, revocation and tests.
+4. **A slice is bounded in time.** `ACQUIRE` refuses a `ttl` outside `(0, max_ttl]`
+   (`max_ttl` = 1 hour) and a caller clock more than `S` ahead of the ledger's. So a lease's
+   `expires_at` is never more than `S + max_ttl` past the ledger's own clock, and the reaper
+   (§4.6) bounds how long a compromised PEP can hold budget away from the pool.
+5. **`pep_id` is a label, `holder` is the identity.** `pep_id` stays what the PEP calls itself
+   on metrics and the console; only `holder` is authenticated.
+
+The rest of what a PEP writes: `audit_records` is insert-only and `audit_chain_head` is
+updatable (spec 08); `escalations` takes an `INSERT` only of a pending row with no grant
+(row-level security), and the PEP cannot read the `grant` column, which holds elevated tokens
+(TM-28). Nothing else is granted.
+
+### 18.2 What a compromised PEP can do — stated exactly
+
+| It can | Bounded by |
+|---|---|
+| Hold budget away from the pool by acquiring | its share (§18.3), and the reaper after `expires_at + S` |
+| Under-report what it spent within a lease it holds (TM-23) | that lease's `outstanding` |
+| Report spend it did not make, within its leases | that lease's `outstanding`, and over time its share (§18.3): the money is lost to the mandate, never created |
+| Break the audit chain via the head row, or append records | detected by `verify_chain`; earlier records cannot be changed |
+| Open escalations | a human still decides |
+| **Call its own upstream tool directly**, with the tool's credentials | **not bounded by the ledger** — needs the tool to verify a ledger-issued authorization (future work) |
+
+| It cannot | Because |
+|---|---|
+| Change a ceiling (`total`, `allocated`) or erase spend (`committed`) | no write on `budgets` |
+| Fabricate a lease or resize one | no write on `leases`; `ACQUIRE` is the only insert |
+| Release or settle another PEP's lease | §18.1 rule 3 |
+| Rewrite or delete audit history | no `UPDATE`/`DELETE` on `audit_records` |
+| Approve an escalation, or read an elevated token | row-level security; no `SELECT` on `grant` |
+
+So the ledger's half of §1's claim — *safety does not depend on PEP correctness* — holds for
+the deployment and not only the protocol: a compromised PEP's damage to the books every other
+PEP relies on is bounded by the leases it holds, and §18.3 bounds those.
+
+### 18.3 A login's share is capped (BC-03, ADR-087)
+
+Rules 1–3 confine a PEP to its own leases. They do not bound how many it takes: `ACQUIRE`
+granted `min(requested, available)`, so a compromised login could keep acquiring until the
+pool was empty, or lease, settle, release and lease again. Capping each *grant* does not help,
+for the same reason. The cap is on what a login has **drawn**.
+
+**Definitions.** For a budget row `b` and a login `L`, at ledger instant `t`:
+
+- A lease is *closed* when it leaves `active`. `ledger_retire` stamps `closed_at` with the
+  ledger's clock; release, reap and revoke all pass through it.
+- `draw(L, b, t)` = Σ over `L`'s leases on `b` of: `granted` for each lease still active, and
+  `settled` for each lease closed after `t − share_window`.
+- `cap(b)` = `b.max_fraction × b.total`.
+
+**Rule.** For a login that is not the schema owner or a superuser, `ACQUIRE` grants
+`min(requested, available, cap(b) − draw(L, b, t))`, under G1's row lock. If the pool still has
+budget but `cap − draw ≤ 0`, the answer is `capped`. That is distinct from `unavailable`: the
+pool is not spent, and another login may still draw from it. The PEP answers its request
+`LEASE_UNAVAILABLE` (retryable) and does not mark the mandate exhausted.
+
+**What it bounds — the claim, stated exactly.**
+
+1. *Between acquires, `draw` never rises.* `LEDGER_COMMIT` moves money from `outstanding` to
+   `settled` inside an active lease, which counts `granted` either way. Closing a lease
+   replaces `granted` by `settled ≤ granted`. A closed lease ages out of the window. Only
+   `ACQUIRE` raises `draw`, and it refuses past `cap`. So `draw(L, b, t) ≤ cap(b)` at every `t`.
+2. *What `L` holds at any instant* — the outstanding of its active leases — is at most `cap(b)`.
+3. *What `L` commits in any window of length `share_window`* is at most `cap(b)`. A commit
+   lands only on an active lease. Every lease active at any point in `(t − share_window, t]`
+   is either still active or closed inside that window, and is counted with at least its full
+   `settled`.
+4. So a compromised PEP that is cut off (its login disabled, its leases revoked) within one
+   `share_window` of the compromise draws at most **one slice, `max_fraction × total`, of each
+   pool**. That slice includes what the honest PEP had already drawn in the window, which only
+   lowers the attacker's room. *Each pool* means every `spend_bdt` row on the ledger, not only
+   the ones its agents' mandates fund: `ACQUIRE` takes any mandate id that has not expired
+   (§18.5). Spec 11 §4.1 sums the slices into one figure per login, and §4.2 measures it as
+   tight. (This claim first said "of each pool it serves"; BC-04 found that too narrow, and
+   that expired mandates were reachable too, which §18.5 closed.)
+
+`closed_at` and the window are on the ledger's clock, never the caller's `now`. A caller that
+back-dated its `now` would otherwise age its own leases out of the window. The owner and
+superusers are exempt, as in rule 3: they can already write `budgets` directly, so a cap on
+them would bound nothing.
+
+**What it does not bound.** Calls the PEP makes to its own upstream directly (§18.2), and a
+login that is never cut off: over `k` windows it draws up to `k` slices. The bound is per
+window by design, because a legitimate PEP is held to the same rate.
+
+### 18.4 What did not change
+
+The protocol: every operation, guard, state transition and return value in §3–§5 is the same,
+and `agentiam_controlplane.db.ledger` keeps its Python signatures, so every existing caller and
+test now exercises the SQL. The hot path: these calls were already off it (top-ups, the
+settlement queue, the audit emitter).
+
+### 18.5 An expired mandate is not leased (ADR-090, migration `0013`)
+
+`ACQUIRE` answers `expired`, and grants nothing, when the mandate's `expires_at` is at or before
+the ledger's clock, whoever the caller. Nothing honest leases from such a mandate: every token
+issued under it has expired with it. `LEDGER_COMMIT` and `RELEASE` do not look at the mandate,
+so reservations made before expiry still settle and their leases still return their
+remainder. The PEP reads `expired` as an empty pool (`LeaseUnavailableError`), which for
+leasing it now is. A mandate with no recorded expiry (rows from before migration `0010`, and
+the demo's seeded mandate) is not affected.
+
+What it bounds: a hijacked PEP's login no longer reaches the pools of expired mandates
+(spec 11 §4.1). It still reaches every live one; pinning a login to the pools it serves is
+spec 11 §6.

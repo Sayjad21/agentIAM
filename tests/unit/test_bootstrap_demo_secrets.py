@@ -46,10 +46,55 @@ class TestGenerate:
             "policy_bundle.sig",
             "policy_public_key.hex",
             "bundle_signing_key.hex",
+            "audit_signing_key.hex",
+            "audit_public_key.hex",
             "routes.json",
             "role_assignments.json",
         ):
             assert (tmp_path / name).exists(), f"missing {name}"
+
+    def test_the_audit_key_is_a_matching_pair_apart_from_the_other_keys(
+        self, tmp_path: Path
+    ) -> None:
+        """BC-06, spec 12 §2: the auditor's anchor is the public half of a fourth key."""
+        from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+        from agentiam_core.custody import public_key_hex
+
+        bootstrap_demo_secrets.main(["--out", str(tmp_path)])
+        private = Ed25519PrivateKey.from_private_bytes(
+            bytes.fromhex((tmp_path / "audit_signing_key.hex").read_text(encoding="utf-8"))
+        )
+        published = (tmp_path / "audit_public_key.hex").read_text(encoding="utf-8")
+        assert public_key_hex(private.public_key()) == published
+        others = {
+            (tmp_path / name).read_text(encoding="utf-8")
+            for name in ("policy_public_key.hex", "root_public_key.hex")
+        }
+        assert published not in others
+
+    def test_a_volume_from_before_bc06_gains_the_audit_key_and_rotates_nothing(
+        self, tmp_path: Path
+    ) -> None:
+        bootstrap_demo_secrets.main(["--out", str(tmp_path)])
+        kept = {
+            name: (tmp_path / name).read_bytes()
+            for name in (
+                "root_private_key.hex",
+                "bundle_signing_key.hex",
+                "policy_bundle.sig",
+                "policy_public_key.hex",
+            )
+        }
+        (tmp_path / "audit_signing_key.hex").unlink()
+        (tmp_path / "audit_public_key.hex").unlink()
+
+        bootstrap_demo_secrets.main(["--out", str(tmp_path)])
+
+        assert (tmp_path / "audit_signing_key.hex").exists()
+        assert (tmp_path / "audit_public_key.hex").exists()
+        for name, content in kept.items():
+            assert (tmp_path / name).read_bytes() == content, f"{name} rotated"
 
     def test_the_root_keys_are_a_real_matching_pair(self, tmp_path: Path) -> None:
         from biscuit_auth import Algorithm, KeyPair, PrivateKey

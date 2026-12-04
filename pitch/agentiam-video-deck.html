@@ -246,12 +246,12 @@
     <p class="demo-sub">One procurement task · 14 agents · ৳5 lakh budget</p>
     <div class="demo-steps">
       <div><span class="mono">1</span>Agents spawn, each with less authority than its parent</div>
-      <div><span class="mono">2</span>The doc reader tries to pay, and is refused</div>
-      <div><span class="mono">3</span>Over the limit, so a human decides</div>
+      <div><span class="mono">2</span>An invoice says the vendor changed banks: the payment goes to a human, its source traced</div>
+      <div><span class="mono">3</span>Approved for that account only, and one file proves it offline</div>
     </div>
   </div>
   <div class="foot"><span>AgentIAM</span><span>05 / 09</span></div>
-  <div class="notes">This is the running system: one procurement task, a five lakh taka budget. Watch the tree. Each agent appears as it starts working, and every child holds less authority than its parent. Fourteen agents, three levels deep. Now the decisions page. The doc reader tried to make a payment. Its token has no payment permission, so it was denied on the spot, with the reason written down. A prompt injection would get the same result. Finally, the escalation page. The bulk buyer asked for seventy-five thousand taka, over its limit, so a human decides. I approve fifty thousand, and the agent pays exactly fifty thousand.</div>
+  <div class="notes">This is the running system: one procurement task, a five lakh taka budget, fourteen agents, and every child holds less authority than its parent. Now the attack. The doc reader reads an invoice saying the vendor changed banks, and hands the account to the payer, which is allowed to pay. AgentIAM traced that account to the invoice, and to nothing in the vendor master, so the payment goes to the CFO with its source. Approve it, and that token pays that account and no other. Every step is signed: one file proves it offline, and changing one byte breaks it.</div>
 </section>
 
 <!-- 6 · AI APPROACH + RESPONSIBLE AI · 1:50–2:15 -->
@@ -281,7 +281,7 @@
     <div class="stat"><div class="v">৳0</div><div class="d">overspent in every failure test: database down 30 s, crashed server, network split, rolling restart</div></div>
     <div class="stat"><div class="v">0.4 ms</div><div class="d">per decision, in process. The LLM call it guards takes ~1,180 ms</div></div>
     <div class="stat"><div class="v">21×</div><div class="d">fewer database round trips than locking per call (42 vs 900)</div></div>
-    <div class="stat"><div class="v">~3,600</div><div class="d">automated tests · 22 red-team attacks · full stack up in 20 s</div></div>
+    <div class="stat"><div class="v">12 / 12</div><div class="d">attacks by a hijacked enforcement server refused or capped by the database</div></div>
   </div>
   <div class="two">
     <div>
@@ -330,7 +330,7 @@
   <h1>Give your agents a credit limit.</h1>
   <div class="nexts">
     <div><span class="mono">NEXT</span>Full MCP gateway: Claude Desktop, Cursor and standard SDKs connect unchanged</div>
-    <div><span class="mono">NEXT</span>A hijacked enforcement server loses at most one budget slice</div>
+    <div><span class="mono">NEXT</span>Audit history anchored in a public log, outside our own servers</div>
     <div><span class="mono">NEXT</span>Policy rules written in Bangla</div>
     <div><span class="mono">NEXT</span>First pilot with a Bangladeshi fintech or MFS</div>
   </div>

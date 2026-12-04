@@ -1334,6 +1334,14 @@ pre {
 .approval-head .who { font-family: var(--font-mono); font-size: 0.84rem; font-weight: 700; color: var(--escalate-text); }
 .approval-head .when { margin-left: auto; font-size: 0.74rem; color: var(--text-3); }
 .approval-reason { padding: 0.85rem 1.15rem; font-size: 0.86rem; color: var(--text-2); }
+/* BC-07, spec 13 §6: the payee an approval binds the elevated token to. */
+.approval-pins {
+    margin: 0 1.15rem 0.85rem; padding: 0.7rem 0.9rem;
+    border: 1px solid var(--escalate-line); border-radius: 8px; background: var(--escalate-soft);
+    display: grid; gap: 0.35rem;
+}
+.approval-pins .pin-row { display: flex; gap: 0.75rem; align-items: baseline; font-size: 0.9rem; }
+.approval-pins .pin-row strong { color: var(--escalate-text); }
 
 .approval-grant {
     display: grid;
@@ -2146,4 +2154,21 @@ pre {
     .action-bento { grid-template-columns: 1fr; }
     .action-tile.wide { grid-column: span 1; }
     .gauge-body { flex-direction: column; align-items: flex-start; }
+}
+
+/* BC-02: an agent's authority chain on /run — the ceiling after each hop, and who set it. */
+.authority-cell { min-width: 14rem; }
+.authority-chain {
+    margin-top: 0.25rem;
+    line-height: 1.6;
+    color: var(--text-muted);
+}
+.authority-chain .hop { white-space: nowrap; }
+.authority-chain .hop-capped .mono { color: var(--escalate-text); font-weight: 600; }
+.authority-chain .hop-incomplete .mono { text-decoration: underline dotted; }
+.authority-chain .hop-note {
+    display: block;
+    white-space: normal;
+    font-size: 0.85em;
+    color: var(--escalate-text);
 }

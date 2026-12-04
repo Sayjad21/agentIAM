@@ -15,7 +15,7 @@ from decimal import Decimal
 from typing import Any
 
 from agentiam_controlplane.db.models import AuditRecordRow
-from agentiam_controlplane.tree_api import _authority_view
+from agentiam_controlplane.tree_api import _authority_view, authority_chain_view
 
 
 def a_row(**over: Any) -> AuditRecordRow:
@@ -71,3 +71,67 @@ class TestItNamesTheHuman:
         assert view.ceilings == {"spend_bdt": Decimal("20000")}
         assert view.spent == Decimal("1000")
         assert view.decisions == 1
+
+
+class TestTheAuthorityChain:
+    """BC-02, spec 03 §3.4, on the identity tree: who narrowed this agent, hop by hop.
+
+    The control plane holds records, not tokens, so the chain is read off the ancestors' own
+    records: an ancestor is the agent whose `token_chain_ids` is a prefix of this one's. An
+    ancestor that never made a call has no record, and is shown as unobserved rather than
+    guessed at.
+    """
+
+    def _rows(self) -> list[AuditRecordRow]:
+        """Newest first, as the endpoint reads them: task → procurement → agt-payer."""
+
+        def at(chain: list[str], agent: str, depth: int, spend: str) -> AuditRecordRow:
+            return a_row(
+                token_chain_ids=chain,
+                agent_id=agent,
+                depth=depth,
+                authority={"scopes": ["payment:initiate"], "ceilings": {"spend_bdt": spend}},
+            )
+
+        return [
+            at(["b0", "b1", "b2"], "agt-payer", 2, "5000"),
+            at(["b0", "b1"], "procurement", 1, "75000"),
+            at(["b0"], "agt-depth-0", 0, "500000"),
+            # An older record for the payer, from before a re-mint: the newest wins.
+            at(["b0", "b1", "b2"], "agt-payer", 2, "9999"),
+        ]
+
+    def test_each_hop_is_an_ancestor_s_own_ceiling_root_first(self) -> None:
+        chain = authority_chain_view(["b0", "b1", "b2"], self._rows())
+        assert [(hop.depth, hop.agent_id, hop.ceiling) for hop in chain] == [
+            (0, "agt-depth-0", Decimal(500000)),
+            (1, "procurement", Decimal(75000)),
+            (2, "agt-payer", Decimal(5000)),
+        ]
+
+    def test_the_hop_that_sets_the_effective_ceiling_is_marked(self) -> None:
+        chain = authority_chain_view(["b0", "b1", "b2"], self._rows())
+        assert [hop.binding for hop in chain] == [False, False, True]
+
+    def test_the_earliest_hop_at_the_effective_value_is_the_binding_one(self) -> None:
+        rows = self._rows()
+        rows[0].record["authority"] = {"ceilings": {"spend_bdt": "75000"}}
+        chain = authority_chain_view(["b0", "b1", "b2"], rows)
+        assert [hop.binding for hop in chain] == [False, True, False]
+
+    def test_an_ancestor_with_no_record_is_unobserved_not_guessed(self) -> None:
+        rows = [r for r in self._rows() if r.record["agent_id"] != "procurement"]
+        chain = authority_chain_view(["b0", "b1", "b2"], rows)
+        assert chain[1].agent_id is None
+        assert chain[1].ceiling is None
+        assert chain[2].binding
+
+    def test_a_record_without_a_folded_authority_has_no_ceiling(self) -> None:
+        rows = self._rows()
+        del rows[1].record["authority"]
+        chain = authority_chain_view(["b0", "b1", "b2"], rows)
+        assert chain[1].agent_id == "procurement"
+        assert chain[1].ceiling is None
+
+    def test_no_chain_ids_is_no_chain(self) -> None:
+        assert authority_chain_view([], self._rows()) == []

@@ -593,6 +593,10 @@ class TestReasonCodeCoverage:
             ReasonCode.BUDGET_EXHAUSTED_MANDATE,
             ReasonCode.LEASE_UNAVAILABLE,
             ReasonCode.CONTROL_PLANE_UNAVAILABLE_FAIL_CLOSED,
+            # BC-07, spec 13 §5-6; reached in `test_taint_decision.py` and `test_pinned_args.py`.
+            ReasonCode.TAINTED_ARGUMENT,
+            ReasonCode.TAINT_UNKNOWN,
+            ReasonCode.PINNED_ARGUMENT_MISMATCH,
         }
         elsewhere = {
             ReasonCode.UPSTREAM_ERROR,  # T-018, post-decision (spec 09 §6)

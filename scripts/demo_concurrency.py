@@ -60,6 +60,11 @@ LEASE_SIZE: Final = Decimal("2000.0000")
 PAYMENT: Final = Decimal("500.0000")
 #: 20 x 500 = 10,000 per sibling, inside its own ceiling; 30,000 together, twice the pool.
 PAYMENTS_PER_SIBLING: Final = 20
+#: Each PEP's login may draw the whole pool (spec 04 §18.3, ADR-087). This demo isolates INV-5,
+#: the sibling race on one row lock; at the default quarter share a capped PEP would retry
+#: `LEASE_UNAVAILABLE` while the pool still had money, and the burst would measure the share
+#: instead. The share is shown by `make demo-hijack`.
+WHOLE_POOL_SHARE: Final = Decimal(1)
 
 #: (agent, the compose service of the PEP it spends through).
 SIBLINGS: Final[tuple[tuple[str, str], ...]] = (
@@ -170,6 +175,7 @@ async def _ensure_budget(database_url: str, mandate_id: uuid.UUID) -> bool:
                     mandate_id=mandate_id,
                     dimension=BudgetDimension.SPEND_BDT.value,
                     total=POOL_TOTAL,
+                    max_fraction=WHOLE_POOL_SHARE,
                 )
             )
         return True

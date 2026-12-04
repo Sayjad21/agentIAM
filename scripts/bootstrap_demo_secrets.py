@@ -47,9 +47,15 @@ _FILES: Final = (
     "policy_bundle.sig",
     "policy_public_key.hex",
     "bundle_signing_key.hex",
+    "audit_signing_key.hex",
+    "audit_public_key.hex",
     "routes.json",
     "role_assignments.json",
 )
+
+#: BC-06's pair. A volume bootstrapped before it lacks exactly these, and gets them added
+#: without anything else rotating.
+_AUDIT_FILES: Final = frozenset({"audit_signing_key.hex", "audit_public_key.hex"})
 
 #: What the organization says each demo agent is, keyed by delegation path (root-first,
 #: `/`-separated) because an `agent_id` alone is the delegating parent's word — see
@@ -106,8 +112,35 @@ def generate(out: Path) -> None:
     (out / "root_public_key.hex").write_text(root.public_key.to_bytes().hex(), encoding="utf-8")
 
     _write_policy(out)
+    _write_audit_key(out)
     _write_routes(out)
     _write_role_assignments(out)
+
+
+def _write_audit_key(out: Path) -> None:
+    """The audit service key (spec 12 §2, BC-06) and its public half, the auditor's anchor.
+
+    A fourth key, apart from the root and bundle-signing keys: it signs checkpoints, key
+    certificates, approvals and bundle manifests, and nothing else. `audit_public_key.hex` is
+    what an auditor passes to `scripts/verify_custody.py --key`.
+    """
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+    from cryptography.hazmat.primitives.serialization import (
+        Encoding,
+        NoEncryption,
+        PrivateFormat,
+    )
+
+    from agentiam_core.custody import public_key_hex
+
+    key = Ed25519PrivateKey.generate()
+    key_path = out / "audit_signing_key.hex"
+    key_path.write_text(
+        key.private_bytes(Encoding.Raw, PrivateFormat.Raw, NoEncryption()).hex(),
+        encoding="utf-8",
+    )
+    key_path.chmod(0o600)
+    (out / "audit_public_key.hex").write_text(public_key_hex(key.public_key()), encoding="utf-8")
 
 
 def _write_routes(out: Path) -> None:
@@ -211,11 +244,22 @@ def main(argv: Sequence[str] | None = None) -> int:
         print(f"{out}: already bootstrapped (use --force to rotate); routes, role map refreshed")
         return 0
 
-    if _missing(out) == {"bundle_signing_key.hex"} and not args.force:
+    if _missing(out) and _missing(out) <= _AUDIT_FILES and not args.force:
+        # Every volume bootstrapped before BC-06: complete but for the audit key. Adding it
+        # rotates nothing, so every token and signed bundle stays valid.
+        _write_audit_key(out)
+        _write_routes(out)
+        _write_role_assignments(out)
+        print(f"{out}: added the audit signing key; nothing else rotated")
+        return 0
+
+    if _missing(out) - _AUDIT_FILES == {"bundle_signing_key.hex"} and not args.force:
         # Every volume bootstrapped before APICTA-01: complete except for the key nothing used
         # to keep. Replacing the policy half alone keeps the root key, and so every token the
         # seeder minted; regenerating wholesale would invalidate them all.
         _write_policy(out)
+        if _missing(out) & _AUDIT_FILES:
+            _write_audit_key(out)
         _write_routes(out)
         _write_role_assignments(out)
         print(f"{out}: added the bundle-signing key and re-signed the boot bundle; root key kept")

@@ -46,12 +46,16 @@ spec:
           image: agentiam:latest
           imagePullPolicy: IfNotPresent
           workingDir: /app/packages/agentiam-controlplane
-          command: ["alembic", "upgrade", "head"]
+          # Schema, then one Postgres login per PEP (BC-01, spec 04 §18).
+          command: ["sh", "-c", "alembic upgrade head && python /app/scripts/provision_db_roles.py"]
           securityContext:
             readOnlyRootFilesystem: true
           env:
             - name: DATABASE_URL
               value: postgresql+asyncpg://agentiam:agentiam@postgres:5432/agentiam
+            # `name=password` pairs; must match the login in pep.yaml's DATABASE_URL.
+            - name: AGENTIAM_PEP_DB_LOGINS
+              value: pep_1=pep-1-demo
           resources:
             requests: { cpu: 100m, memory: 128Mi }
             limits: { cpu: 500m, memory: 256Mi }

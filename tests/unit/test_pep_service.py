@@ -410,6 +410,24 @@ class TestAssembly:
         assert isinstance(service.policy_sync, PolicySync)
         assert service.pipeline._policy is service.policy
 
+    def test_the_pipeline_reads_the_shared_taint_state(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    ) -> None:
+        """BC-07: the tracker the gateway tees into is the oracle `decide()` reads, shared."""
+        _base_env(monkeypatch, tmp_path)
+        monkeypatch.setenv("AGENTIAM_PEP_TAINT_MAX_BODY_BYTES", "4096")
+        monkeypatch.setenv("AGENTIAM_PEP_TAINT_PULL_INTERVAL_S", "5")
+        monkeypatch.setenv("AGENTIAM_PEP_TAINT_MAX_STALENESS_S", "20")
+        settings = pep_service.ServiceSettings.from_env()
+        assert (
+            settings.taint_max_body_bytes,
+            settings.taint_pull_interval_s,
+            settings.taint_max_staleness_s,
+        ) == (4096, 5.0, 20.0)
+        service = pep_service.build_service(settings)
+        assert service.pipeline.taint is service.taint
+        assert service.taint.status()["shared"] is True
+
     def test_readyz_reports_the_policy_sync(
         self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
     ) -> None:
@@ -501,6 +519,21 @@ class TestLeasePriming:
     tests either way — because nothing here could see the pool. That is what these cover.
     """
 
+    @pytest.fixture(autouse=True)
+    def _no_key_registration(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        """Stub BC-06's boot-time key registration, the lifespan's one database write.
+
+        Patched on the module before `build_service` imports it. Without this the lifespan
+        connects to whatever answers on `localhost:5432`, which is these tests' placeholder
+        URL, and the boot stops there (spec 12 §3.2: a PEP that cannot register its key does
+        not serve). What registration does is `tests/integration/test_custody.py`'s subject.
+        """
+
+        async def registered(*_args: object, **_kwargs: object) -> str:
+            return "0123456789abcdef"
+
+        monkeypatch.setattr("agentiam_controlplane.db.custody.register_key", registered)
+
     async def test_the_lifespan_starts_the_lease_renewer(
         self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
     ) -> None:
@@ -551,6 +584,7 @@ class TestLeasePriming:
         from agentiam_pep.pool import LeasePool
         from agentiam_pep.revocation import RedisRevocationSet
         from agentiam_pep.settlement import SettlementQueue
+        from agentiam_pep.taint import TaintTracker
 
         async def noop(*_args: object, **_kwargs: object) -> None:
             return None
@@ -561,6 +595,7 @@ class TestLeasePriming:
             (DecisionEmitter, ("start", "aclose")),
             (SettlementQueue, ("start", "aclose")),
             (RedisRevocationSet, ("start", "aclose")),
+            (TaintTracker, ("start", "aclose")),
             (LeasePool, ("aclose",)),
         ]
         if stub_watch:
@@ -761,6 +796,50 @@ class TestLeaseSizing:
         _base_env(monkeypatch, tmp_path)
         monkeypatch.setenv(f"{pep_service.ENV_PREFIX}LEASE_SIZE", bad)
         with pytest.raises(ValueError, match="LEASE_SIZE"):
+            pep_service.ServiceSettings.from_env()
+
+
+class TestAdaptiveLeaseSizing:
+    """BC-03, spec 04 §12: adaptive sizing is configurable, off by default, and reaches the pool."""
+
+    def test_off_unless_asked_for(self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+        _base_env(monkeypatch, tmp_path)
+        settings = pep_service.ServiceSettings.from_env()
+        assert settings.lease_adaptive is False
+        assert (settings.lease_min, settings.lease_max) == (None, None)
+        assert settings.lease_horizon_s == pep_service.DEFAULT_LEASE_HORIZON_S
+
+    def test_every_parameter_reaches_the_pool(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    ) -> None:
+        from datetime import timedelta
+        from decimal import Decimal
+
+        _base_env(monkeypatch, tmp_path)
+        monkeypatch.setenv(f"{pep_service.ENV_PREFIX}LEASE_ADAPTIVE", "true")
+        monkeypatch.setenv(f"{pep_service.ENV_PREFIX}LEASE_MIN", "500")
+        monkeypatch.setenv(f"{pep_service.ENV_PREFIX}LEASE_MAX", "50000")
+        monkeypatch.setenv(f"{pep_service.ENV_PREFIX}LEASE_HORIZON_S", "20")
+        service = pep_service.build_service(pep_service.ServiceSettings.from_env())
+        pool_settings = service.pools._settings
+        assert pool_settings is not None
+        assert pool_settings.adaptive is True
+        assert (pool_settings.min_lease, pool_settings.max_lease) == (
+            Decimal(500),
+            Decimal(50000),
+        )
+        assert pool_settings.target_horizon == timedelta(seconds=20)
+
+    @pytest.mark.parametrize(
+        ("name", "bad"),
+        [("LEASE_ADAPTIVE", "maybe"), ("LEASE_MIN", "0"), ("LEASE_MAX", "x")],
+    )
+    def test_an_unusable_value_refuses_to_start(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, name: str, bad: str
+    ) -> None:
+        _base_env(monkeypatch, tmp_path)
+        monkeypatch.setenv(f"{pep_service.ENV_PREFIX}{name}", bad)
+        with pytest.raises(ValueError, match=name):
             pep_service.ServiceSettings.from_env()
 
 

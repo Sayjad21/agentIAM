@@ -10,7 +10,7 @@ from __future__ import annotations
 import asyncio
 import uuid
 from collections.abc import AsyncIterator, Generator, Iterator
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
 
@@ -98,13 +98,23 @@ async def make_budget(
     mandate_id: uuid.UUID,
     dimension: str = "spend_bdt",
     total: Decimal = Decimal("100.0000"),
+    max_fraction: Decimal | None = None,
+    share_window: timedelta | None = None,
 ) -> uuid.UUID:
-    """Insert a `BudgetRow` directly (bypassing any ledger op) and return its id."""
+    """Insert a `BudgetRow` directly (bypassing any ledger op) and return its id.
+
+    `max_fraction` and `share_window` default to the schema's (0.25, 1 hour; spec 04 §18.3).
+    They bind only PEP logins, so a test that acquires as the owner is unaffected by them.
+    """
     factory = make_session_factory(engine)
     async with factory() as s, s.begin():
         # The mandate row `budgets.mandate_id` references since migration 0010 (gap 7).
         await ensure_row(s, mandate_id, now=datetime.now(UTC))
         budget = BudgetRow(mandate_id=mandate_id, dimension=dimension, total=total)
+        if max_fraction is not None:
+            budget.max_fraction = max_fraction
+        if share_window is not None:
+            budget.share_window = share_window
         s.add(budget)
         await s.flush()
         budget_id = budget.id

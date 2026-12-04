@@ -22,6 +22,13 @@ Taken literally that is a TOCTOU race: two concurrent commits carrying the same
 `reservation_id` can both read "not yet settled" before either takes the lock, and both then
 apply. Checking after the lock closes it — the postcondition (a duplicate is a no-op) is
 identical, only the order of two independent reads changed. See ADR-016.
+
+**The guards run inside Postgres** (BC-01, spec 04 §18, ADR-085). `ACQUIRE`, `RELEASE`,
+`LEDGER_COMMIT` and the retire step shared with `REAP` are `SECURITY DEFINER` functions created
+by migration `0011`; the functions below call them and keep their signatures, so every caller
+and test exercises the SQL. A PEP connects as its own login with `EXECUTE` on three of them and
+no write on the ledger tables, so it cannot skip a guard by issuing its own SQL. `split_budget`
+stays here: it is a control-plane operation no PEP may perform.
 """
 
 from __future__ import annotations
@@ -30,18 +37,20 @@ import uuid
 from collections.abc import Mapping, Sequence
 from datetime import datetime, timedelta
 from decimal import Decimal
+from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import select, text
+from sqlalchemy.engine import Result
+from sqlalchemy.exc import DBAPIError, NoResultFound
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from agentiam_controlplane.db.models import (
     BudgetRow,
     LeaseRow,
-    ReconciliationAnomalyRow,
-    ReservationRow,
 )
 from agentiam_controlplane.errors import (
     AllocationError,
+    LeaseCappedError,
     LeaseNotActiveError,
     LeaseUnavailableError,
 )
@@ -116,6 +125,9 @@ async def split_budget(
                 total=amount,
                 parent_budget_id=parent.id,
                 agent_id=agent_id,
+                # A child is held to its parent's share rule, of its own total (spec 04 §18.3).
+                max_fraction=parent.max_fraction,
+                share_window=parent.share_window,
             )
             session.add(child)
             await session.flush()
@@ -137,66 +149,78 @@ async def acquire(
     now: datetime,
     agent_id: str | None = None,
 ) -> LeaseRow:
-    """`ACQUIRE` — spec 04 §4.1.
+    """`ACQUIRE` — spec 04 §4.1, run by `ledger_acquire` (migrations `0011`…`0013`).
 
     Args:
         session: A fresh session; concurrent acquires must not share one.
         mandate_id: Which mandate's budget to draw from.
         dimension: Which budget dimension.
-        requested: How much the caller wants. The grant is `min(requested, available)`.
-        pep_id: Which PEP instance is asking.
-        ttl: How long the lease lives.
-        now: The caller's instant; `expires_at` is `now + ttl`.
+        requested: How much the caller wants. The grant is `min(requested, available)`,
+            and for a PEP login also at most its remaining share (spec 04 §18.3).
+        pep_id: Which PEP instance is asking — a label; the ledger records the login too.
+        ttl: How long the lease lives. Must be in `(0, 1 hour]` (spec 04 §18.1 rule 4).
+        now: The caller's instant; `expires_at` is `now + ttl`. Refused if it is more than
+            `SKEW_ALLOWANCE` ahead of the ledger's own clock.
         agent_id: Draw from this agent's **allocation** instead of the shared pool. `None`
             — the default and spec 04 §13's default mode — means the pool row itself, so
             every sibling competes for one balance.
 
     Returns:
-        The new lease.
+        The new lease, as the ledger stored it. Not attached to `session`.
 
     Raises:
-        LeaseUnavailableError: `grant <= 0` — nothing left to give.
+        LeaseCappedError: The pool has budget, but this login has drawn its share for
+            the window (spec 04 §18.3). A subclass of `LeaseUnavailableError`.
+        LeaseUnavailableError: `grant <= 0` — nothing left to give — or the mandate has
+            expired (spec 04 §18.5, migration `0013`).
+        NoResultFound: No budget row for this mandate and dimension (or allocation).
+        DBAPIError: The ledger refused the call — a `ttl` or clock outside the bound, or a
+            login that is not allowed to acquire.
     """
     async with session.begin():
-        # A split gives one mandate several rows for the same dimension, so this lookup has
-        # to say *which*. Before T-017 it was `scalar_one()` on `(mandate_id, dimension)`;
-        # unqualified, that now raises `MultipleResultsFound` the moment a split exists.
-        row_filter = (
-            BudgetRow.agent_id == agent_id
-            if agent_id is not None
-            else BudgetRow.parent_budget_id.is_(None)
-        )
-        result = await session.execute(
-            select(BudgetRow)
-            .where(
-                BudgetRow.mandate_id == mandate_id,
-                BudgetRow.dimension == dimension,
-                row_filter,
+        row = (
+            await _call(
+                session,
+                "SELECT * FROM ledger_acquire(CAST(:mandate_id AS uuid), CAST(:dimension AS text), "
+                "CAST(:requested AS numeric), CAST(:pep_id AS text), CAST(:ttl AS interval), "
+                "CAST(:now AS timestamptz), CAST(:agent_id AS text))",
+                mandate_id=mandate_id,
+                dimension=dimension,
+                requested=requested,
+                pep_id=pep_id,
+                ttl=ttl,
+                now=now,
+                agent_id=agent_id,
             )
-            .with_for_update()
+        ).one()
+    held_by = f" allocation {agent_id!r}" if agent_id is not None else " pool"
+    if row.o_status == "unknown":
+        raise NoResultFound(f"no budget{held_by} for mandate {mandate_id} dimension {dimension!r}")
+    if row.o_status == "capped":
+        raise LeaseCappedError(
+            f"login has drawn {row.o_drawn} of its {row.o_cap} share of the{held_by} for "
+            f"mandate {mandate_id} dimension {dimension!r}",
+            cap=row.o_cap,
+            drawn=row.o_drawn,
         )
-        budget = result.scalar_one()
-        available = budget.available
-        grant = min(requested, available)
-        if grant <= 0:
-            held_by = f" allocation {agent_id!r}" if agent_id is not None else " pool"
-            raise LeaseUnavailableError(
-                f"no budget available in the{held_by} for mandate {mandate_id} "
-                f"dimension {dimension!r}"
-            )
-        budget.leased += grant
-        lease = LeaseRow(
-            budget_id=budget.id,
-            pep_id=pep_id,
-            granted=grant,
-            settled=Decimal("0"),
-            granted_at=now,
-            expires_at=now + ttl,
-            state=LeaseState.ACTIVE.value,
+    if row.o_status == "expired":
+        # Spec 04 §18.5: answered as an empty pool, which it now is for anyone leasing.
+        raise LeaseUnavailableError(f"mandate {mandate_id} has expired: nothing more is leased")
+    if row.o_status != "granted":
+        raise LeaseUnavailableError(
+            f"no budget available in the{held_by} for mandate {mandate_id} dimension {dimension!r}"
         )
-        session.add(lease)
-        await session.flush()
-    return lease
+    return LeaseRow(
+        id=row.o_lease_id,
+        budget_id=row.o_budget_id,
+        pep_id=pep_id,
+        granted=row.o_granted,
+        settled=Decimal("0"),
+        granted_at=row.o_granted_at,
+        expires_at=row.o_expires_at,
+        state=LeaseState.ACTIVE.value,
+        holder=row.o_holder,
+    )
 
 
 async def release(session: AsyncSession, *, lease_id: uuid.UUID) -> bool:
@@ -206,9 +230,18 @@ async def release(session: AsyncSession, *, lease_id: uuid.UUID) -> bool:
         `True` if this call performed the decrement, `False` if the lease was already in a
         terminal state (idempotent no-op — spec 04 §3: each exit decrements `leased` by
         `outstanding` exactly once).
+
+    Raises:
+        NoResultFound: No such lease.
+        DBAPIError: `insufficient_privilege` — another PEP login holds the lease (spec 04
+            §18.1 rule 3).
     """
     async with session.begin():
-        return await _retire(session, lease_id=lease_id, next_state=LeaseState.RELEASED)
+        return bool(
+            await _scalar(
+                session, "SELECT ledger_release(CAST(:lease_id AS uuid))", lease_id=lease_id
+            )
+        )
 
 
 async def reap(session: AsyncSession, *, now: datetime) -> list[uuid.UUID]:
@@ -319,107 +352,80 @@ async def ledger_commit_batch(
     if not items:
         return []
 
-    results = [False] * len(items)
-    reject_state: str | None = None
-
     async with session.begin():
-        lease = (
-            await session.execute(select(LeaseRow).where(LeaseRow.id == lease_id).with_for_update())
-        ).scalar_one()
-
-        # Checked after the lock, not before — see this module's docstring and ADR-016.
-        # One statement for the whole batch rather than one per item: the dedup set is a
-        # read, and N round trips to answer a question the database can answer once is the
-        # cost this function exists to remove.
-        already = set(
-            (
-                await session.execute(
-                    select(ReservationRow.id).where(
-                        ReservationRow.id.in_([reservation for reservation, _, _ in items])
-                    )
-                )
+        row = (
+            await _call(
+                session,
+                "SELECT * FROM ledger_commit_batch(CAST(:lease_id AS uuid), "
+                "CAST(:reservation_ids AS uuid[]), CAST(:amounts AS numeric[]), "
+                "CAST(:nows AS timestamptz[]))",
+                lease_id=lease_id,
+                reservation_ids=[reservation for reservation, _, _ in items],
+                amounts=[amount for _, amount, _ in items],
+                nows=[now for _, _, now in items],
             )
-            .scalars()
-            .all()
-        )
+        ).one()
 
-        if lease.state != LeaseState.ACTIVE.value:
-            for reservation_id, amount, now in items:
-                session.add(
-                    ReconciliationAnomalyRow(
-                        lease_id=lease_id,
-                        reservation_id=reservation_id,
-                        reported_amount=amount,
-                        lease_state=lease.state,
-                        created_at=now,
-                    )
-                )
-            reject_state = lease.state
-        else:
-            budget: BudgetRow | None = None
-            for index, (reservation_id, amount, now) in enumerate(items):
-                if reservation_id in already:
-                    continue
-                # Added *before* the insert, so a `reservation_id` repeated **within** this
-                # batch is a no-op exactly as a replay across batches is. Without it the
-                # duplicate reaches the primary key, the insert raises, and the whole
-                # transaction rolls back — so a batch containing one accidental repeat
-                # silently applies *nothing*. Caught by
-                # `test_a_replayed_settlement_applies_once`, which enqueues the same
-                # outcome three times and used to see them land in three transactions.
-                already.add(reservation_id)
-                # `lease.outstanding` is derived from `granted - settled`, and `settled` is
-                # mutated below, so this re-reads the *running* remainder each time.
-                applied = min(amount, lease.outstanding)
-                if applied <= 0:
-                    continue
-                if budget is None:
-                    budget = (
-                        await session.execute(
-                            select(BudgetRow)
-                            .where(BudgetRow.id == lease.budget_id)
-                            .with_for_update()
-                        )
-                    ).scalar_one()
-                budget.committed += applied
-                budget.leased -= applied
-                lease.settled += applied
-                session.add(
-                    ReservationRow(
-                        id=reservation_id,
-                        lease_id=lease_id,
-                        amount=applied,
-                        created_at=now,
-                    )
-                )
-                results[index] = True
-
-    if reject_state is not None:
+    # Raised after the transaction commits, so the anomalies it recorded are kept (TM-21).
+    if row.o_rejected_state is not None:
         raise LeaseNotActiveError(
-            f"lease {lease_id} is {reject_state!r}, not active — commit rejected (spec 04 §11)"
+            f"lease {lease_id} is {row.o_rejected_state!r}, not active — commit rejected "
+            "(spec 04 §11)"
         )
-    return results
+    return [bool(applied) for applied in row.o_applied]
 
 
 async def _retire(session: AsyncSession, *, lease_id: uuid.UUID, next_state: LeaseState) -> bool:
-    """Shared body of `RELEASE` and `REAP`'s per-lease step — spec 04 §3, §6.
+    """Shared body of `RELEASE`, `REAP` and `REVOKE` — spec 04 §3, `ledger_retire` in SQL.
 
-    Both exits are the same shape: lock the lease, no-op if it already left `active`,
-    otherwise lock the budget row and return `outstanding` to the pool in the same
-    transaction as the state transition. Must be called inside a caller-managed
-    `session.begin()` block.
+    Lock the lease, no-op if it already left `active`, otherwise return `outstanding` to the
+    pool in the same transaction as the state transition. Must be called inside a
+    caller-managed `session.begin()` block. Only the schema owner may run it: a PEP releases
+    through `ledger_release`, which checks it holds the lease first.
     """
-    lease_result = await session.execute(
-        select(LeaseRow).where(LeaseRow.id == lease_id).with_for_update()
+    return bool(
+        await _scalar(
+            session,
+            "SELECT ledger_retire(CAST(:lease_id AS uuid), CAST(:next_state AS text))",
+            lease_id=lease_id,
+            next_state=next_state.value,
+        )
     )
-    lease = lease_result.scalar_one()
-    if lease.state != LeaseState.ACTIVE.value:
-        return False
 
-    budget_result = await session.execute(
-        select(BudgetRow).where(BudgetRow.id == lease.budget_id).with_for_update()
-    )
-    budget = budget_result.scalar_one()
-    budget.leased -= lease.outstanding
-    lease.state = next_state.value
-    return True
+
+#: Postgres' SQLSTATE for `no_data_found`, raised by the ledger functions for a missing lease.
+_NO_DATA_FOUND = "P0002"
+
+
+async def _call(session: AsyncSession, statement: str, **params: object) -> Result[Any]:
+    """Execute a ledger function, translating "no such row" into SQLAlchemy's own error.
+
+    The functions raise `no_data_found` where the ORM code they replaced raised
+    `NoResultFound` from `scalar_one()`, and callers (`SessionLedger` among them) depend on
+    that type to tell an unfunded mandate or a missing lease from a dead database.
+    """
+    try:
+        return await session.execute(text(statement), params)
+    except DBAPIError as exc:
+        if _sqlstate(exc) == _NO_DATA_FOUND:
+            raise NoResultFound(str(exc.orig)) from exc
+        raise
+
+
+async def _scalar(session: AsyncSession, statement: str, **params: object) -> object:
+    """`_call`, returning the single value of the single row."""
+    return (await _call(session, statement, **params)).scalar_one()
+
+
+def _sqlstate(exc: BaseException) -> str | None:
+    """The SQLSTATE behind a driver error, read through SQLAlchemy's asyncpg adapter."""
+    current: BaseException | None = exc
+    seen: set[int] = set()
+    while current is not None and id(current) not in seen:
+        seen.add(id(current))
+        for attribute in ("sqlstate", "pgcode"):
+            value = getattr(current, attribute, None)
+            if isinstance(value, str):
+                return value
+        current = getattr(current, "orig", None) or current.__cause__
+    return None

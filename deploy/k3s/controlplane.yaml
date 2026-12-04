@@ -97,6 +97,16 @@ spec:
               value: /secrets/policy_bundle.json
             - name: AGENTIAM_CONTROLPLANE_POLICY_BUNDLE_SIG_PATH
               value: /secrets/policy_bundle.sig
+            # BC-06, spec 12: the audit service key, from the same Secret. Seals the chain
+            # and signs approvals and custody bundles; publish `audit_public_key.hex`.
+            - name: AGENTIAM_CONTROLPLANE_AUDIT_SIGNING_KEY_PATH
+              value: /secrets/audit_signing_key.hex
+            - name: AGENTIAM_CONTROLPLANE_SEAL_INTERVAL_S
+              value: "60"
+            # BC-04, spec 11: the route table the PEPs load, so the exposure graph can tell a
+            # tool that moves money from one that cannot.
+            - name: AGENTIAM_CONTROLPLANE_ROUTES_PATH
+              value: /secrets/routes.json
           volumeMounts:
             - name: secrets
               mountPath: /secrets

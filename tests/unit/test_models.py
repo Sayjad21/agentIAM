@@ -509,5 +509,8 @@ class TestReasonCodes:
             "UPSTREAM_ERROR",
             "VERIFICATION_LIMIT_EXCEEDED",  # added by T-020; PLAN §6.9 supersession note
             "MANDATE_UNKNOWN",  # added by APICTA-02; PLAN §6.9 supersession note
+            "PINNED_ARGUMENT_MISMATCH",  # added by BC-07, spec 13 §6
+            "TAINTED_ARGUMENT",  # added by BC-07, spec 13 §5
+            "TAINT_UNKNOWN",  # added by BC-07, spec 13 §5
         }
         assert {c.name for c in ReasonCode} == expected

@@ -37,11 +37,14 @@ if TYPE_CHECKING:
 
     from biscuit_auth import PrivateKey, PublicKey
 
+    from agentiam_core.authority import AuthorityHop, Widening
+
 __all__ = [
     "AgentRecord",
     "TaskRecord",
     "TaskRegistry",
     "TaskRegistryError",
+    "describe_chain",
 ]
 
 #: The mandate a task is minted under when the console cannot issue one (no database). The
@@ -83,6 +86,9 @@ class AgentRecord:
     ceiling: Decimal | None
     token: str
     parent_id: str | None
+    #: Who narrowed what, hop by hop (spec 03 §3.4, BC-02): read back off `token`, so what
+    #: `/run` shows is what the token enforces, not what the form asked for.
+    chain: tuple[AuthorityHop, ...] = ()
 
 
 @dataclass
@@ -136,10 +142,82 @@ class TaskRecord:
                     "scopes": sorted(a.scopes),
                     "ceiling": None if a.ceiling is None else str(a.ceiling),
                     "parent_id": a.parent_id,
+                    "effective_ceiling": _spend(a.chain[-1]) if a.chain else None,
+                    "chain": [_hop_view(hop, a.chain) for hop in a.chain],
                 }
                 for a in sorted(self.agents.values(), key=lambda a: (a.depth, a.agent_id))
             ],
         }
+
+
+def _hop_label(hop: AuthorityHop) -> str:
+    """`task` for the grant — on `/run` the grant *is* the task the operator started."""
+    return "task" if hop.index == 0 else hop.label
+
+
+def _spend(hop: AuthorityHop) -> str | None:
+    from agentiam_core.models import BudgetDimension
+
+    value = hop.ceilings.get(BudgetDimension.SPEND_BDT)
+    return None if value is None else str(value)
+
+
+def _hop_view(hop: AuthorityHop, chain: tuple[AuthorityHop, ...]) -> dict[str, object]:
+    """One hop of the chain as the template renders it: the spend ceiling and who set it."""
+    from agentiam_core.models import BudgetDimension
+
+    spend = BudgetDimension.SPEND_BDT
+    declared = hop.declared_ceilings.get(spend)
+    return {
+        "label": _hop_label(hop),
+        "ceiling": _spend(hop),
+        "declared": None if declared is None else str(declared),
+        "asked_more": hop.asked_more(spend),
+        "capped_by": _hop_label(chain[hop.set_by[spend]]) if spend in hop.set_by else None,
+        "removed": sorted(hop.removed),
+        "complete": hop.complete,
+    }
+
+
+def describe_chain(chain: tuple[AuthorityHop, ...]) -> str:
+    """One line for a chain: the spend ceiling held after each hop, root first.
+
+    `৳500,000 (task) → ৳75,000 (procurement) → ৳5,000 (agt-payer)`. A hop that asked for more
+    says so: `৳5,000 (agt-greedy), asked ৳9,000, capped by agt-payer`.
+    """
+    from agentiam_controlplane.console.money import format_taka
+    from agentiam_core.models import BudgetDimension
+
+    spend = BudgetDimension.SPEND_BDT
+    parts: list[str] = []
+    for hop in chain:
+        held = hop.ceilings.get(spend)
+        text = f"{format_taka(held) if held is not None else '—'} ({_hop_label(hop)})"
+        declared = hop.declared_ceilings.get(spend)
+        if hop.asked_more(spend) and declared is not None:
+            capper = _hop_label(chain[hop.set_by[spend]])
+            text += f", asked {format_taka(declared)}, capped by {capper}"
+        parts.append(text)
+    return " → ".join(parts)
+
+
+def _explain(widenings: tuple[Widening, ...]) -> str:
+    """A refused spawn, in the operator's terms: what was asked, the limit, who set it."""
+    from agentiam_controlplane.console.money import format_taka
+
+    reasons: list[str] = []
+    for widening in widenings:
+        who = "the task" if widening.set_by.index == 0 else widening.set_by.label
+        if widening.kind == "ceiling" and widening.requested is not None:
+            reasons.append(
+                f"a ceiling of {format_taka(widening.requested)} is above "
+                f"{format_taka(widening.limit or Decimal(0))}, set by {who}"
+            )
+        elif widening.set_by.index == 0:
+            reasons.append(f"{widening.subject} was never granted to the task")
+        else:
+            reasons.append(f"{widening.subject} was removed by {who}")
+    return "Refused at spawn — a child cannot hold more than its parent: " + "; ".join(reasons)
 
 
 class TaskRegistry:
@@ -268,6 +346,7 @@ class TaskRegistry:
             expires_at=now + ttl,
         )
         token = mint_root(mandate, self._private_key)
+        root_chain = self._chain(token)
         record = TaskRecord(
             task_id=task_id,
             description=description,
@@ -286,9 +365,17 @@ class TaskRegistry:
             ceiling=None,
             token=token,
             parent_id=None,
+            chain=root_chain,
         )
         self._tasks[task_id] = record
         return record
+
+    def _chain(self, token: str) -> tuple[AuthorityHop, ...]:
+        """Read a token's authority chain back, as `/run` displays it."""
+        from agentiam_core.authority import authority_chain
+        from agentiam_core.tokens import RootKeySet, verify
+
+        return authority_chain(verify(token, RootKeySet([self._public_key]), now=self._now()))
 
     def spawn_agent(
         self,
@@ -302,15 +389,22 @@ class TaskRegistry:
     ) -> AgentRecord:
         """Attenuate the parent's token into a strictly narrower child.
 
-        The narrowing is checked by `attenuate` itself, which refuses to widen — so a
-        request for a scope the parent does not hold, or a ceiling above the parent's,
-        raises here rather than producing a token the PEP would later reject.
+        Checked against the parent's **whole chain**, not only the task's grant (spec 03 §3.4,
+        BC-02). `attenuate` sees the grant by itself, so without the chain a ৳9,000 child
+        under a ৳5,000 parent was compared with the task's ceiling, accepted, and listed at a
+        figure its token would never honour (`STATUS.md` gap 42). Now the request is compared
+        with every ancestor first, and refused with the ancestor that set each limit; the
+        parent's caveats are then passed to `attenuate` as `ancestor_caveats`, so its own
+        check covers the chain too.
 
         Raises:
             TaskRegistryError: the task or parent is unknown, the name collides, or the
-                requested authority is not a subset of the parent's.
+                requested authority is not a subset of the parent's — naming, for each
+                excess, the ancestor that set the limit.
         """
         from agentiam_core.attenuation import attenuate
+        from agentiam_core.authority import authority_chain, find_widenings
+        from agentiam_core.datalog import token_caveats
         from agentiam_core.models import BudgetCeiling, BudgetDimension, ScopeSubset
         from agentiam_core.tokens import RootKeySet, verify
 
@@ -329,6 +423,13 @@ class TaskRegistry:
 
         parent = task.agents[parent_id]
         verified = verify(parent.token, RootKeySet([self._public_key]), now=self._now())
+        widenings = find_widenings(
+            authority_chain(verified),
+            scopes=scopes,
+            ceilings={BudgetDimension.SPEND_BDT: ceiling},
+        )
+        if widenings:
+            raise TaskRegistryError(_explain(widenings))
         try:
             token = attenuate(
                 verified,
@@ -338,6 +439,7 @@ class TaskRegistry:
                 ],
                 agent_id=agent_id,
                 role=role,
+                ancestor_caveats=token_caveats(verified),
             )
         except Exception as exc:
             # `attenuate` refuses a widening. Surfacing its own words is more useful than
@@ -352,6 +454,7 @@ class TaskRegistry:
             ceiling=ceiling,
             token=token,
             parent_id=parent_id,
+            chain=self._chain(token),
         )
         task.agents[agent_id] = record
         return record

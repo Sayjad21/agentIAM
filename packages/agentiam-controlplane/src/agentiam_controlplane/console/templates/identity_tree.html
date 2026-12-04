@@ -246,6 +246,16 @@
         font-size: 0.74rem;
     }
 
+    .authority-chain-line {
+        margin: 0.5rem 0 0.75rem;
+        line-height: 1.7;
+        font-size: 0.82rem;
+    }
+    .authority-chain-line .chain-hop { white-space: nowrap; }
+    .authority-chain-line .chain-hop-binding strong {
+        color: var(--escalate-text);
+        border-bottom: 2px solid var(--escalate);
+    }
     .authority-note {
         font-size: 0.74rem;
         color: var(--text-3);
@@ -347,6 +357,90 @@
     .budget-bar-bg { fill: #E2E8F0; rx: 2; }
     .budget-bar-fg { fill: var(--brand); rx: 2; }
 
+    /* BC-04, spec 11: the worst case if a node is hijacked. Red only where money can move:
+       a reader worth nothing reads green, which is the point of showing it at all. */
+    .node text.exposure-tag {
+        font-family: var(--font-mono);
+        font-size: 10px;
+        font-weight: 700;
+    }
+    .node text.exposure-tag.risk { fill: var(--deny-text); }
+    .node text.exposure-tag.safe { fill: var(--allow-text); }
+    .node.hijacked circle { stroke: var(--deny); fill: var(--deny-soft); stroke-width: 3px; }
+    .node.hijacked .pulse-ring { animation: pulse 1.2s ease-out infinite; stroke: var(--deny); }
+    /* BC-07, spec 13 §8: where a sink value came from. Orange is the taint colour and
+       nothing else on this page uses it: amber is escalation, red is money at risk. */
+    .node circle.taint-ring { fill: none; stroke: #EA580C; stroke-width: 2.6px; opacity: 0; }
+    .node.taint-exposed circle.taint-ring { opacity: 1; }
+    .node.taint-flow > circle:nth-of-type(2) { fill: #FFEDD5; stroke: #EA580C; }
+    .taint-link { fill: none; stroke: #EA580C; stroke-width: 2.4px; stroke-dasharray: 6 4;
+                  animation: march 0.9s linear infinite; }
+    .taint-label { font-size: 10.5px; font-weight: 700; fill: #9A3412;
+                   paint-order: stroke; stroke: #FFFFFF; stroke-width: 4px; }
+    .taint-strip { border-left: 4px solid #EA580C; background: #FFF7ED; color: #7C2D12;
+                   padding: 0.6rem 0.9rem; border-radius: 6px; margin: 0 0 0.75rem;
+                   font-size: 0.88rem; display: grid; gap: 0.25rem; }
+    .taint-strip .mono { font-family: var(--font-mono); }
+    .attack-link { fill: none; stroke-width: 2.4px; }
+    .attack-link.money { stroke: var(--deny); stroke-dasharray: 7 5; animation: march 0.9s linear infinite; }
+    .attack-link.inert { stroke: var(--neutral-line); stroke-dasharray: 3 4; }
+    @keyframes march { to { stroke-dashoffset: -24; } }
+    .attack-node rect { stroke-width: 2px; rx: 6; }
+    .attack-node.money rect { fill: var(--deny-soft); stroke: var(--deny); }
+    .attack-node.inert rect { fill: #FFFFFF; stroke: var(--neutral-line); }
+    .attack-node text {
+        font-family: var(--font-mono);
+        font-size: 10.5px;
+        font-weight: 600;
+        fill: var(--text);
+    }
+    .attack-node text.attack-sub { font-size: 9.5px; font-weight: 700; }
+    .attack-node.money text.attack-sub { fill: var(--deny-text); }
+    .attack-node.inert text.attack-sub { fill: var(--text-3); }
+
+    .exposure-strip {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 0.5rem 1rem;
+        margin: 0 0 0.6rem;
+        padding: 0.6rem 0.9rem;
+        border: 1px solid var(--deny-line);
+        border-radius: var(--radius);
+        background: var(--deny-soft);
+        font-size: 0.82rem;
+        color: var(--text-2);
+    }
+    .exposure-strip strong { color: var(--deny-text); }
+    /* `display` above outranks the `hidden` attribute's UA style, so both strips rendered as
+       empty bars until they had something to say. */
+    .exposure-strip[hidden], .taint-strip[hidden] { display: none; }
+    .exposure-strip .pep-chip {
+        display: inline-flex;
+        align-items: center;
+        gap: 0.4rem;
+        padding: 0.2rem 0.5rem;
+        border: 1px solid var(--deny-line);
+        border-radius: 999px;
+        background: #FFFFFF;
+        font-family: var(--font-mono);
+        font-size: 0.76rem;
+    }
+    .exposure-box {
+        margin: 0.9rem 0;
+        padding: 0.8rem 0.9rem;
+        border: 1px solid var(--deny-line);
+        border-radius: var(--radius);
+        background: var(--deny-soft);
+    }
+    .exposure-box.safe { border-color: var(--allow-line); background: var(--allow-soft); }
+    .exposure-figure { font-size: 1.35rem; font-weight: 700; color: var(--deny-text); }
+    .exposure-box.safe .exposure-figure { color: var(--allow-text); }
+    .exposure-box p { margin: 0.35rem 0; font-size: 0.8rem; line-height: 1.45; }
+    .exposure-box ul { margin: 0.35rem 0 0.35rem 1rem; padding: 0; font-size: 0.78rem; }
+    .exposure-box details { font-size: 0.76rem; color: var(--text-3); }
+    .exposure-box .unbounded { color: var(--deny-text); font-weight: 700; }
+
     /* Canvas Controls Overlay */
     .canvas-controls-overlay {
         position: absolute;
@@ -439,14 +533,22 @@
             narrowed it. Click a node for its caveats.
         </div>
     </div>
-    <div class="status" style="margin:0 0 0 auto;" id="connection-status">
-        <span class="dot"></span><span>Connecting…</span>
+    <div style="margin:0 0 0 auto; display:flex; gap:0.6rem; align-items:center;">
+        {% if task_id %}
+        <button type="button" class="btn" id="exposure-toggle" aria-pressed="false"
+                onclick="toggleExposure()">If hijacked: show worst case</button>
+        {% endif %}
+        <div class="status" id="connection-status">
+            <span class="dot"></span><span>Connecting…</span>
+        </div>
     </div>
 </div>
 {% endblock %}
 
 {% block content %}
 <div class="alert danger" id="tree-error" hidden></div>
+<div class="exposure-strip" id="exposure-strip" hidden></div>
+<div class="taint-strip" id="taint-strip" hidden></div>
 
 <div class="tree-layout">
     <div id="tree-container">
@@ -458,10 +560,11 @@
         <h2 id="panel-agent-id" class="mono" style="margin-top:0; padding-right:2rem;">Agent</h2>
         <div id="panel-status"></div>
         <div id="panel-budget"></div>
+        <div id="panel-exposure"></div>
         {# APICTA-04. Rendered only for a signed-in approver — the rule the API itself applies
            — so nobody is offered a button that can only answer 403. #}
         {% if revoker %}<div id="panel-revoke" class="panel-revoke" data-revoker="{{ revoker }}"></div>{% endif %}
-        <h3 class="panel-section-title">Token chain &amp; caveats</h3>
+        <h3 class="panel-section-title" id="panel-section-title">Token chain &amp; caveats</h3>
         <div id="panel-caveats">
             <p class="muted">Loading block sources…</p>
         </div>
@@ -740,6 +843,11 @@
             .attr("stroke", "#0284C7")
             .attr("stroke-width", "2.2px");
 
+        // BC-07: drawn after the node's own circle, unfilled, so it rings it and hides nothing.
+        nodeEnter.append("circle")
+            .attr("class", "taint-ring")
+            .attr("r", 21);
+
         // The depth-0 node is the *principal* acting directly, not a delegated agent: a
         // root token carries no attenuation block, so it declares no `agent()` and no
         // `role()` (spec 01 §6.1). The PEP falls back to `agt-depth-0` rather than
@@ -819,6 +927,95 @@
         if (countEl) countEl.textContent = treeData.descendants().length + " Sub-agents Tracked";
 
         node.exit().transition().duration(500).attr("opacity", 0).remove();
+        if (exposureOn) scheduleExposure();
+        scheduleTaint();
+    }
+
+    // --- BC-07, spec 13 §8: the taint overlay -------------------------------------------
+    // Always on, unlike the worst case: it is a fact about what happened in this task, not a
+    // simulation. An exposed agent read untrusted content; a flow is a value from that read
+    // reaching another agent's payment. The edge often joins two siblings, which the
+    // delegation tree has no edge between: it is the reader's output reaching the payer.
+    let taint = null;
+    let taintTimer = null;
+
+    function scheduleTaint() {
+        if (!taskId || taintTimer) return;
+        taintTimer = setTimeout(() => { taintTimer = null; loadTaint(); }, 450);
+    }
+
+    async function loadTaint() {
+        try {
+            const resp = await fetch(`/v1/taint/${taskId}`);
+            taint = resp.ok ? await resp.json() : null;
+        } catch (e) {
+            taint = null;
+        }
+        renderTaint();
+    }
+
+    function renderTaint() {
+        g.selectAll(".taint-overlay").remove();
+        const exposed = new Set(taint ? taint.exposed.map(x => x.agent_id) : []);
+        const receivers = new Set(taint ? taint.flows.map(f => f.to_agent) : []);
+        const at = {};
+        g.selectAll(".node").each(d => { at[d.data.agent_id] = d; });
+        g.selectAll(".node")
+            .classed("taint-exposed", d => exposed.has(d.data.agent_id))
+            .classed("taint-flow", d => receivers.has(d.data.agent_id));
+        renderTaintStrip();
+        if (!taint || !taint.flows.length) return;
+        const overlay = g.insert("g", ".node").attr("class", "taint-overlay");
+        const seen = new Set();
+        taint.flows.forEach(f => {
+            const key = f.from_agent + ">" + f.to_agent + ">" + f.arg;
+            const a = at[f.from_agent], b = at[f.to_agent];
+            if (seen.has(key) || !a || !b) return;
+            seen.add(key);
+            // Bowed out to the right of both nodes, so a flow between siblings stacked in one
+            // column reads as a separate edge rather than lying on top of the tree.
+            const bow = 90 + Math.abs(a.x - b.x) * 0.15;
+            const path = `M${a.y + 22},${a.x} C${a.y + bow},${a.x} ${b.y + bow},${b.x} ${b.y + 22},${b.x}`;
+            overlay.append("path").attr("class", "taint-link").attr("d", path)
+                .append("title").text(`${f.arg} came from ${f.from_agent}'s read (${f.from_tool})`);
+            // On the curve's apex (its point at t = 0.5), centred: that sits in the gap between
+            // two columns of the tree, where a label placed beside it ran into the next column.
+            // The tool and the read are in the strip above and in the edge's tooltip.
+            overlay.append("text").attr("class", "taint-label")
+                .attr("x", (a.y + b.y) / 2 + 5.5 + 0.75 * bow)
+                .attr("y", (a.x + b.x) / 2 + 4)
+                .style("text-anchor", "middle")
+                .text(f.arg);
+        });
+    }
+
+    function renderTaintStrip() {
+        const strip = document.getElementById('taint-strip');
+        if (!taint || (!taint.flows.length && !taint.unknown.length)) { strip.hidden = true; return; }
+        strip.textContent = "";
+        const line = (parts) => {
+            const div = document.createElement('div');
+            parts.forEach(([text, mono]) => {
+                const span = document.createElement(mono ? 'span' : 'span');
+                if (mono) span.className = "mono";
+                span.textContent = text;
+                div.appendChild(span);
+            });
+            strip.appendChild(div);
+        };
+        const state = (e) => e ? (e.state === "pending" ? "waiting for a person"
+            : e.state + (e.resolved_by ? " by " + e.resolved_by : "")) : "no escalation";
+        taint.flows.forEach(f => line([
+            ["Tainted ", false], [f.arg, true], [" in ", false], [f.to_agent, true],
+            ["'s request came from ", false], [f.from_agent, true], ["'s read of ", false],
+            [f.from_tool, true], [", and no trusted source lists it: ", false],
+            [f.reason_code + ", " + state(f.escalation), true],
+        ]));
+        taint.unknown.forEach(u => line([
+            [u.agent, true], ["'s request could not be cleared: an untrusted read in this task ", false],
+            ["was unreadable (" + u.read + "): ", false], [state(u.escalation), true],
+        ]));
+        strip.hidden = false;
     }
 
     // SSE Client
@@ -906,6 +1103,7 @@
         }
         document.getElementById('panel-budget').innerHTML = budgetHtml;
         renderRevokeControl(node);
+        renderAgentExposure(node);
     }
 
     // --- APICTA-04: revoke an agent and everything it delegated to ---------------------
@@ -1054,6 +1252,26 @@
               </div>`;
         }
 
+        // BC-02: who narrowed this agent, root first, each hop at its own ceiling. Read off
+        // each ancestor's newest record; one that never called has none and says so.
+        if (a.chain && a.chain.length > 1) {
+            const hops = a.chain.map(hop => {
+                const who = hop.depth === 0
+                    ? 'task'
+                    : (hop.agent_id || `depth ${hop.depth}, no call on record`);
+                const amount = hop.ceiling !== null && hop.ceiling !== undefined
+                    ? AgentIAM.bdt(hop.ceiling) : '—';
+                return `<span class="chain-hop${hop.binding ? ' chain-hop-binding' : ''}"
+                              title="${hop.binding ? 'sets this agent&#39;s limit' : ''}">
+                          <strong class="mono">${amount}</strong> <span class="dim">${who}</span>
+                        </span>`;
+            });
+            html += `<div class="authority-chain-line">
+                       <span class="authority-principal-label">Narrowed by</span>
+                       ${hops.join('<span class="dim" aria-hidden="true"> &rarr; </span>')}
+                     </div>`;
+        }
+
         const rows = [];
         rows.push(['Role', a.role || '<span class="dim">none declared</span>']);
         rows.push(['Depth', `${a.depth}${a.max_depth !== null ? ' of ' + a.max_depth : ''}`]);
@@ -1087,6 +1305,7 @@
         renderPanelState(node);
         document.getElementById('side-panel').classList.add('open');
 
+        document.getElementById('panel-section-title').textContent = "Token chain & caveats";
         const caveatsContainer = document.getElementById('panel-caveats');
         caveatsContainer.innerHTML = '<p class="muted">Loading block sources…</p>';
 
@@ -1118,6 +1337,257 @@
         }
     }
 
+    // --- BC-04: the worst case if a node is hijacked (spec 11) --------------------------
+    //
+    // Every figure comes from `/v1/exposure`, which proves it from rules the ledger and the
+    // PEP already enforce; nothing here computes a bound. The page only draws it.
+    let exposure = null;
+    let exposureOn = false;
+    let exposureTimer = null;
+    let simulated = null;
+
+    function taka(value) {
+        if (value === null || value === undefined) return "not bounded";
+        return "\u09F3" + Number(value).toLocaleString("en-US", { maximumFractionDigits: 0 });
+    }
+
+    function scheduleExposure() {
+        if (exposureTimer) return;
+        exposureTimer = setTimeout(() => { exposureTimer = null; loadExposure(); }, 400);
+    }
+
+    async function loadExposure() {
+        if (!taskId) return;
+        try {
+            const resp = await fetch(`/v1/exposure/${taskId}`);
+            exposure = resp.ok ? await resp.json() : null;
+        } catch (e) {
+            exposure = null;
+        }
+        renderExposure();
+    }
+
+    function toggleExposure() {
+        exposureOn = !exposureOn;
+        const btn = document.getElementById('exposure-toggle');
+        btn.setAttribute('aria-pressed', String(exposureOn));
+        btn.textContent = exposureOn ? "Hide worst case" : "If hijacked: show worst case";
+        btn.classList.toggle('primary', exposureOn);
+        if (exposureOn) loadExposure(); else { clearSimulation(); renderExposure(); }
+    }
+
+    function renderExposure() {
+        const on = exposureOn && exposure;
+        g.selectAll(".node").each(function (d) {
+            const sel = d3.select(this);
+            let tag = sel.select("text.exposure-tag");
+            const e = on ? exposure.exposures[d.data.agent_id] : null;
+            if (!e) { tag.remove(); return; }
+            if (tag.empty()) {
+                tag = sel.append("text").attr("dy", 64).attr("x", 0).style("text-anchor", "middle");
+            }
+            const safe = e.worst_case !== null && Number(e.worst_case) === 0;
+            tag.attr("class", "exposure-tag " + (safe ? "safe" : "risk"))
+               .text("if hijacked: " + taka(e.worst_case));
+        });
+        g.selectAll(".node").classed("hijacked", d => on && simulated === d.data.agent_id);
+        renderStrip();
+        const openId = document.getElementById('panel-agent-id').dataset.agentId;
+        const openNode = openId && nodesData.find(n => n.agent_id === openId);
+        if (openNode) renderAgentExposure(openNode);
+        if (on && simulated) drawAttack(simulated);
+    }
+
+    function renderStrip() {
+        const strip = document.getElementById('exposure-strip');
+        if (!exposureOn || !exposure) { strip.hidden = true; return; }
+        strip.textContent = "";
+        const agents = exposure.nodes.filter(n => n.kind === "agent");
+        let worst = null;
+        for (const n of agents) {
+            const e = exposure.exposures[n.id];
+            if (!e) continue;
+            const value = e.worst_case === null ? Infinity : Number(e.worst_case);
+            if (worst === null || value > worst.value) worst = { id: n.id, value: value, e: e };
+        }
+        const lead = document.createElement('span');
+        lead.innerHTML = worst
+            ? `Worst single agent: <strong></strong>`
+            : `No agents recorded yet.`;
+        if (worst) lead.querySelector('strong').textContent = worst.id + " " + taka(worst.e.worst_case);
+        strip.appendChild(lead);
+        for (const n of exposure.nodes.filter(n => n.kind === "pep")) {
+            const e = exposure.exposures[n.id];
+            const chip = document.createElement('button');
+            chip.type = "button";
+            chip.className = "pep-chip";
+            chip.title = "A hijacked PEP: what its database login can still draw, in the books";
+            chip.textContent = n.label + " · " + taka(e.worst_case)
+                + (e.per_window !== null ? " now, +" + taka(e.per_window) + "/window" : "")
+                + (e.outside_books.length ? " · " + e.outside_books.join(", ") + " not bounded" : "");
+            chip.onclick = () => openPepPanel(n.id);
+            strip.appendChild(chip);
+        }
+        strip.hidden = false;
+    }
+
+    function boundsList(e) {
+        const items = e.bounds.map(b => {
+            const li = document.createElement('li');
+            li.textContent = (b.rule === e.binding ? "▶ " : "") + b.rule + ": "
+                + (b.value === null ? "not bounded" : taka(b.value)) + ". " + b.reason;
+            return li;
+        });
+        const ul = document.createElement('ul');
+        items.forEach(li => ul.appendChild(li));
+        return ul;
+    }
+
+    function assumptionsBlock(e) {
+        const details = document.createElement('details');
+        const summary = document.createElement('summary');
+        summary.textContent = `Rests on ${e.assumptions.length} assumption(s)`;
+        details.appendChild(summary);
+        const ul = document.createElement('ul');
+        e.assumptions.forEach(a => { const li = document.createElement('li'); li.textContent = a; ul.appendChild(li); });
+        details.appendChild(ul);
+        return details;
+    }
+
+    function renderAgentExposure(node) {
+        const box = document.getElementById('panel-exposure');
+        box.textContent = "";
+        const e = exposureOn && exposure && exposure.exposures[node.agent_id];
+        if (!e) return;
+        const safe = e.worst_case !== null && Number(e.worst_case) === 0;
+        const wrap = document.createElement('div');
+        wrap.className = "exposure-box" + (safe ? " safe" : "");
+        const title = document.createElement('div');
+        title.className = "panel-budget-title";
+        title.textContent = "If this agent is hijacked";
+        const figure = document.createElement('div');
+        figure.className = "exposure-figure";
+        figure.textContent = "at most " + taka(e.worst_case);
+        const why = document.createElement('p');
+        why.textContent = "Upper bound, set by " + e.binding + ". Proved in spec 11 §3.";
+        const btn = document.createElement('button');
+        btn.type = "button";
+        btn.className = "btn" + (simulated === node.agent_id ? " primary" : "");
+        btn.textContent = simulated === node.agent_id ? "Stop simulation" : "Simulate hijack";
+        btn.onclick = () => {
+            simulated = simulated === node.agent_id ? null : node.agent_id;
+            if (!simulated) clearSimulation();
+            renderExposure();
+        };
+        wrap.append(title, figure, why, boundsList(e), assumptionsBlock(e), btn);
+        box.appendChild(wrap);
+    }
+
+    function clearSimulation() {
+        g.selectAll(".attack-overlay").remove();
+        g.selectAll(".node").classed("hijacked", false);
+        if (!exposureOn) simulated = null;
+    }
+
+    // The attack path: the agent's tools in a column right of the tree, and for a tool that
+    // spends, the pool it draws from beyond that. Red where money moves, grey where not.
+    function drawAttack(agentId) {
+        g.selectAll(".attack-overlay").remove();
+        const e = exposure.exposures[agentId];
+        let origin = null, maxY = 0;
+        g.selectAll(".node").each(d => {
+            maxY = Math.max(maxY, d.y);
+            if (d.data.agent_id === agentId) origin = d;
+        });
+        if (!e || !origin) return;
+        const edges = e.reach.map(i => exposure.edges[i]);
+        const calls = edges.filter(x => x.kind === "calls");
+        const draws = edges.filter(x => x.kind === "draws");
+        const spending = new Set(draws.map(x => x.source));
+        const label = id => (exposure.nodes.find(n => n.id === id) || { label: id }).label;
+        const overlay = g.append("g").attr("class", "attack-overlay");
+        const toolX = maxY + 240, poolX = maxY + 470;
+        const place = {};
+        calls.forEach((c, i) => { place[c.target] = { x: toolX, y: origin.x + (i - (calls.length - 1) / 2) * 62 }; });
+        draws.forEach(d => { place[d.target] = { x: poolX, y: place[d.source] ? place[d.source].y : origin.x }; });
+        const curve = d3.linkHorizontal().x(p => p.x).y(p => p.y);
+        calls.forEach(c => {
+            overlay.append("path")
+                .attr("class", "attack-link " + (spending.has(c.target) ? "money" : "inert"))
+                .attr("d", curve({ source: { x: origin.y + 18, y: origin.x }, target: { x: toolX - 70, y: place[c.target].y } }));
+        });
+        draws.forEach(d => {
+            overlay.append("path").attr("class", "attack-link money")
+                .attr("d", curve({ source: { x: toolX + 70, y: place[d.source].y }, target: { x: poolX - 80, y: place[d.target].y } }));
+        });
+        function box(id, at, money, sub) {
+            const n = overlay.append("g").attr("class", "attack-node " + (money ? "money" : "inert"))
+                .attr("transform", `translate(${at.x},${at.y})`);
+            const w = id.startsWith("pool:") ? 160 : 140;
+            n.append("rect").attr("x", -w / 2).attr("y", -20).attr("width", w).attr("height", 40);
+            n.append("text").attr("y", -3).style("text-anchor", "middle").text(shorten(label(id)));
+            n.append("text").attr("class", "attack-sub").attr("y", 12).style("text-anchor", "middle").text(sub);
+        }
+        calls.forEach(c => box(c.target, place[c.target], spending.has(c.target),
+            spending.has(c.target) ? "moves money" : "moves no money"));
+        draws.forEach(d => box(d.target, place[d.target], true, "worst case " + taka(e.worst_case)));
+    }
+
+    // A hijacked PEP is not an agent, so it gets the panel rather than the canvas: what its
+    // login can draw from every pool, and the tools it can call with nothing in between.
+    function openPepPanel(nodeId) {
+        const e = exposure && exposure.exposures[nodeId];
+        if (!e) return;
+        const node = exposure.nodes.find(n => n.id === nodeId);
+        const agentEl = document.getElementById('panel-agent-id');
+        agentEl.textContent = node.label;
+        agentEl.dataset.agentId = "";
+        document.getElementById('panel-status').innerHTML =
+            '<div class="status-badge status-escalated">PEP database login</div>';
+        document.getElementById('panel-budget').innerHTML = "";
+        const revoke = document.getElementById('panel-revoke');
+        if (revoke) revoke.hidden = true;
+        const box = document.getElementById('panel-exposure');
+        box.textContent = "";
+        const wrap = document.createElement('div');
+        wrap.className = "exposure-box";
+        const title = document.createElement('div');
+        title.className = "panel-budget-title";
+        title.textContent = "If this PEP is hijacked: in the books";
+        const figure = document.createElement('div');
+        figure.className = "exposure-figure";
+        figure.textContent = "at most " + taka(e.worst_case) + " now";
+        const more = document.createElement('p');
+        more.textContent = e.per_window === null
+            ? "Not capped: this login is the schema owner or a superuser."
+            : "and " + taka(e.per_window) + " more for each window it stays undetected (spec 11 §4.1).";
+        const outside = document.createElement('p');
+        outside.className = "unbounded";
+        outside.textContent = e.outside_books.length
+            ? "Outside the books, not bounded: direct calls to " + e.outside_books.join(", ")
+              + " with the credentials this PEP holds (spec 11 §4.3)."
+            : "";
+        wrap.append(title, figure, more, outside, boundsList(e), assumptionsBlock(e));
+        box.appendChild(wrap);
+        document.getElementById('panel-section-title').textContent = "Its attack path";
+        const reach = document.getElementById('panel-caveats');
+        const pools = e.reach.map(i => exposure.edges[i]).filter(x => x.kind === "acquires");
+        const ul = document.createElement('ul');
+        pools.forEach(x => {
+            const li = document.createElement('li');
+            li.textContent = (exposure.nodes.find(n => n.id === x.target) || { label: x.target }).label + ": " + x.label;
+            ul.appendChild(li);
+        });
+        reach.textContent = "";
+        const head = document.createElement('p');
+        head.className = "dim";
+        head.textContent = `It can call ledger_acquire on all ${pools.length} pool(s), not only those it serves:`;
+        reach.append(head, ul);
+        document.getElementById('side-panel').classList.add('open');
+    }
+
+    window.toggleExposure = toggleExposure;
+    window.openPepPanel = openPepPanel;
     window.renderPanelState = renderPanelState;
     window.renderAuthority = renderAuthority;
     window.openPanel = openPanel;

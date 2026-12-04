@@ -30,7 +30,9 @@ from typing import TYPE_CHECKING, Any
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import defer
 
+from agentiam_controlplane.db.custody import attest_approval
 from agentiam_controlplane.db.models import EscalationRow
 from agentiam_controlplane.errors import DuplicateEscalationError, EscalationNotFoundError
 from agentiam_core.escalation import (
@@ -40,9 +42,12 @@ from agentiam_core.escalation import (
     deny,
     request_escalation,
 )
+from agentiam_core.tokens import root_block_id
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Mapping
+
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
     from agentiam_core.escalation import ElevationGrant
 
@@ -52,6 +57,7 @@ __all__ = [
     "get",
     "get_delivery",
     "list_by_state",
+    "list_for_task",
     "resolve_approve",
     "resolve_deny",
 ]
@@ -105,6 +111,7 @@ def _to_domain(row: EscalationRow) -> Escalation:
         resolution_reason=row.resolution_reason,
         mandate_id=row.mandate_id,
         agent_path=tuple(row.agent_path) if row.agent_path is not None else None,
+        pinned_args=dict(row.pinned_args or {}),
     )
 
 
@@ -123,6 +130,7 @@ async def create(
     ttl: timedelta,
     mandate_id: uuid.UUID | None = None,
     agent_path: tuple[str, ...] | None = None,
+    pinned_args: Mapping[str, str] | None = None,
 ) -> Escalation:
     """Open a pending escalation and persist it.
 
@@ -146,6 +154,7 @@ async def create(
         ttl=ttl,
         mandate_id=mandate_id,
         agent_path=agent_path,
+        pinned_args=pinned_args,
     )
     try:
         async with session.begin():
@@ -167,6 +176,9 @@ async def create(
                     agent_path=(
                         list(escalation.agent_path) if escalation.agent_path is not None else None
                     ),
+                    # NULL, not `{}`, for a request with no sinks: the column is new in 0015
+                    # and every row before it is NULL, so one spelling means "nothing pinned".
+                    pinned_args=dict(escalation.pinned_args) or None,
                 )
             )
     except IntegrityError as exc:
@@ -195,8 +207,15 @@ async def _by_decision(session: AsyncSession, decision_id: uuid.UUID) -> Escalat
     `session.begin()` above has already rolled back by the time this runs, so the session
     is usable again for a fresh read.
     """
+    # `grant` deferred: this is the PEP's path (it runs inside `LedgerEscalationSink`), and
+    # a PEP login may not read the column that holds elevated tokens (migration 0011, TM-28).
+    # `_to_domain` never touches it.
     row = (
-        await session.execute(select(EscalationRow).where(EscalationRow.decision_id == decision_id))
+        await session.execute(
+            select(EscalationRow)
+            .where(EscalationRow.decision_id == decision_id)
+            .options(defer(EscalationRow.grant))
+        )
     ).scalar_one_or_none()
     return _to_domain(row) if row is not None else None
 
@@ -241,6 +260,21 @@ async def list_by_state(
     return [_to_domain(row) for row in rows]
 
 
+async def list_for_task(session: AsyncSession, *, task_id: uuid.UUID) -> list[Escalation]:
+    """Every escalation one task opened, oldest first: the taint graph's resolutions.
+
+    `grant` is deferred: it holds an elevated bearer token (TM-28), and nothing here needs it.
+    """
+    query = (
+        select(EscalationRow)
+        .options(defer(EscalationRow.grant))
+        .where(EscalationRow.task_id == task_id)
+        .order_by(EscalationRow.created_at)
+    )
+    rows = (await session.execute(query)).scalars().all()
+    return [_to_domain(row) for row in rows]
+
+
 async def _load_for_update(session: AsyncSession, escalation_id: uuid.UUID) -> EscalationRow:
     row = (
         await session.execute(
@@ -263,12 +297,17 @@ async def resolve_approve(
     narrowed_scopes: frozenset[str] | None = None,
     max_amount: Decimal | None = None,
     mint: Callable[[ElevationGrant], str] | None = None,
+    audit_key: Ed25519PrivateKey | None = None,
 ) -> tuple[Escalation, ElevationGrant, Delivery | None]:
     """Approve under a row lock, so two racing approvers cannot both win (EC-A10).
 
     `mint` turns the grant into the elevated token. It runs under the same lock and in the
     same transaction as the state change, and whatever it raises propagates and rolls the
     approval back — an approved row always carries its token.
+
+    With `audit_key` (and a minted token), the audit service signs the approval in the same
+    transaction (spec 12 §5), naming the token by its root block id. An approval therefore
+    commits with its attestation or not at all.
 
     Raises:
         EscalationNotFoundError: No such escalation.
@@ -300,6 +339,15 @@ async def resolve_approve(
         row.resolved_by = resolved.resolved_by
         row.resolved_at = resolved.resolved_at
         row.grant = delivery.to_json() if delivery is not None else None
+        if audit_key is not None and delivery is not None:
+            await attest_approval(
+                session,
+                escalation=resolved,
+                grant=grant,
+                elevated_root=root_block_id(delivery.elevated_token),
+                audit_key=audit_key,
+                now=now,
+            )
     return resolved, grant, delivery
 
 

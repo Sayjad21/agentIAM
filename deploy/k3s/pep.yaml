@@ -72,8 +72,11 @@ spec:
           env:
             - name: AGENTIAM_PEP_UPSTREAM_BASE_URL
               value: http://tools:8081
+            # Its own login, not the schema owner's (BC-01, spec 04 §18): the migrate job
+            # provisions `pep_1` in the `agentiam_pep` group, which can call the ledger's
+            # functions and cannot write its tables. Demo password, like the owner's below.
             - name: AGENTIAM_PEP_DATABASE_URL
-              value: postgresql+asyncpg://agentiam:agentiam@postgres:5432/agentiam
+              value: postgresql+asyncpg://pep_1:pep-1-demo@postgres:5432/agentiam
             - name: AGENTIAM_PEP_REDIS_URL
               value: redis://redis:6379/0
             - name: AGENTIAM_PEP_CONTROL_PLANE_URL
