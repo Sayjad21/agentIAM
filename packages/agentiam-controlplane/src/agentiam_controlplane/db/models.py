@@ -15,6 +15,7 @@ from typing import Any
 
 from sqlalchemy import (
     BigInteger,
+    Boolean,
     CheckConstraint,
     DateTime,
     ForeignKey,
@@ -139,6 +140,10 @@ class BudgetRow(Base):
     share_window: Mapped[timedelta] = mapped_column(
         INTERVAL(), nullable=False, server_default=text("interval '1 hour'")
     )
+    #: Spend under this budget reaches money only through a witness (spec 14, ADR-096,
+    #: migration `0017`): each lease gets a voucher, and the share charges what the witness
+    #: redeemed. Set by the schema owner.
+    witnessed: Mapped[bool] = mapped_column(Boolean(), nullable=False, server_default=text("false"))
 
     @property
     def available(self) -> Decimal:
@@ -178,7 +183,15 @@ class LeaseRow(Base):
         CheckConstraint(f"state IN ({_LEASE_STATES_SQL})", name="ck_leases_state"),
         # Spec 04 §18.3: a login's draw is summed over its own leases on one budget.
         Index("ix_leases_budget_holder_closed", "budget_id", "holder", "closed_at"),
+        # Spec 14 §6.1: a witness never redeems past the grant.
+        CheckConstraint("redeemed >= 0 AND redeemed <= granted", name="ck_leases_redeemed"),
+        UniqueConstraint("voucher_hash", name="uq_leases_voucher_hash"),
     )
+
+    #: Not a column. The plaintext voucher `ledger_acquire` returns once for a lease of a
+    #: witnessed budget (spec 14 §3); set on the object `acquire()` returns, never stored.
+    __allow_unmapped__ = True
+    voucher: str | None = None
 
     id: Mapped[uuid.UUID] = mapped_column(
         PGUUID(as_uuid=True), primary_key=True, default=uuid.uuid4
@@ -199,6 +212,17 @@ class LeaseRow(Base):
     #: When the lease left `active`, on the ledger's clock (migration `0012`). Stamped by
     #: `ledger_retire`; `None` while active, and for leases closed before BC-03.
     closed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    #: SHA-256 of the lease's voucher, for a witnessed budget (spec 14 §3, migration `0017`).
+    voucher_hash: Mapped[bytes | None] = mapped_column(LargeBinary(), nullable=True)
+    #: The witness login that claimed the voucher (spec 14 §5). Written by the ledger only.
+    redeemer: Mapped[str | None] = mapped_column(nullable=True)
+    #: What the witness reports it moved against the lease; never lowered, never past `granted`.
+    redeemed: Mapped[Decimal] = mapped_column(
+        MONEY, nullable=False, default=Decimal("0"), server_default=text("0")
+    )
+    #: When the lease stopped holding budget (spec 14 §6.2): at retire for an unclaimed lease,
+    #: at its witness's final report for a claimed one. `None` while held.
+    finalized_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
     @property
     def outstanding(self) -> Decimal:

@@ -387,6 +387,7 @@ async def _b3(
             mandate_id=mandate_id,
             now=lambda: datetime.now(UTC),
             before_release=settlement.drain,
+            owes=settlement.owes,
         )
         for i, (engine, settlement) in enumerate(zip(engines, settlements, strict=True))
     ]

@@ -2,9 +2,9 @@
   "scenario": "CH-04",
   "title": "Partition PEP <-> ledger",
   "expected": "bounded spend, then fail closed",
-  "run_id": "ef5b0ec8-0fcf-413d-a7a3-3fba9ae6d0fa",
-  "started_at": "2026-10-18T11:39:54.991975+00:00",
-  "duration_s": 0.223,
+  "run_id": "8d33624c-7cbd-4afb-9854-e5975b6894bc",
+  "started_at": "2026-12-05T10:02:11.586412+00:00",
+  "duration_s": 0.194,
   "invariant": {
     "interval_s": 0.25,
     "samples": 3,
@@ -20,19 +20,19 @@
       "event": "scenario started"
     },
     {
-      "t_s": 0.054,
+      "t_s": 0.045,
       "event": "cutting PEP -> ledger (blackhole)"
     },
     {
-      "t_s": 0.094,
+      "t_s": 0.079,
       "event": "healing the partition"
     },
     {
-      "t_s": 0.221,
+      "t_s": 0.186,
       "event": "scenario ended"
     },
     {
-      "t_s": 0.221,
+      "t_s": 0.186,
       "event": "final sweep"
     }
   ],
@@ -42,12 +42,12 @@
     "local_remaining_at_cut": "120.0000",
     "served_during_partition": 6,
     "spent_during_partition": "120.0000",
-    "hot_path_p99_ms_partitioned": 5.234,
-    "hot_path_p99_ms_healthy": 10.903,
+    "hot_path_p99_ms_partitioned": 3.805,
+    "hot_path_p99_ms_healthy": 8.046,
     "committed_during_partition": "80.0000",
     "invariant_held_during_partition": true,
-    "blackholed_connections": 1,
-    "frozen_chunks": 1,
+    "blackholed_connections": 0,
+    "frozen_chunks": 2,
     "final_sweep_readable": true
   },
   "loads": [
@@ -62,10 +62,10 @@
       "by_reason": {},
       "errors": [],
       "latency_ms": {
-        "p50": 6.853,
-        "p99": 10.903,
-        "max": 10.903,
-        "mean": 7.29
+        "p50": 7.606,
+        "p99": 8.046,
+        "max": 8.046,
+        "mean": 6.86
       }
     },
     {
@@ -82,10 +82,10 @@
       },
       "errors": [],
       "latency_ms": {
-        "p50": 3.286,
-        "p99": 5.234,
-        "max": 5.234,
-        "mean": 3.186
+        "p50": 3.066,
+        "p99": 3.805,
+        "max": 3.805,
+        "mean": 2.656
       }
     },
     {
@@ -99,10 +99,10 @@
       "by_reason": {},
       "errors": [],
       "latency_ms": {
-        "p50": 2.494,
-        "p99": 3.006,
-        "max": 3.006,
-        "mean": 2.629
+        "p50": 3.284,
+        "p99": 3.834,
+        "max": 3.834,
+        "mean": 3.486
       }
     }
   ],

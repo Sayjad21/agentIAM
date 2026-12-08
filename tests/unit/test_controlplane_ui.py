@@ -213,7 +213,7 @@ class TestLeaseReaper:
 
         calls: list[object] = []
 
-        async def fake_reap(_session: object, *, now: object) -> list[object]:
+        async def fake_reap(_session: object, *, now: object = None) -> list[object]:
             calls.append(now)
             return []
 
@@ -235,6 +235,8 @@ class TestLeaseReaper:
             await asyncio.sleep(0.06)
 
         assert calls, "the reaper never ran"
+        # On the ledger's own clock, not this process's (spec 04 §9.4, ADR-093).
+        assert calls[0] is None
         # And it is gone once the app is down: no task outliving its own application.
         assert len(asyncio.all_tasks()) >= 1  # the test's own task, nothing else pending
 
@@ -246,7 +248,7 @@ class TestLeaseReaper:
 
         attempts: list[int] = []
 
-        async def exploding_reap(_session: object, *, now: object) -> list[object]:
+        async def exploding_reap(_session: object, *, now: object = None) -> list[object]:
             attempts.append(1)
             raise RuntimeError("postgres is down")
 

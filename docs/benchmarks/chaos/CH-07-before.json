@@ -1,0 +1,60 @@
+{
+  "scenario": "CH-07-before",
+  "title": "Clock skew +60 s on one PEP \u2014 before 0016",
+  "expected": "tolerance honoured; no spurious denials or expiries",
+  "run_id": "d713a8f9-fd90-4928-9af5-b647cb2ed84e",
+  "started_at": "2026-12-05T10:03:39.857362+00:00",
+  "duration_s": 25.034,
+  "invariant": {
+    "interval_s": 0.25,
+    "samples": 100,
+    "held": 100,
+    "violated": 0,
+    "unavailable": 0,
+    "violations": [],
+    "unavailable_reasons": []
+  },
+  "timeline": [
+    {
+      "t_s": 0.0,
+      "event": "scenario started"
+    },
+    {
+      "t_s": 0.0,
+      "event": "traffic started"
+    },
+    {
+      "t_s": 25.025,
+      "event": "traffic stopped"
+    },
+    {
+      "t_s": 25.031,
+      "event": "scenario ended"
+    },
+    {
+      "t_s": 25.031,
+      "event": "final sweep"
+    }
+  ],
+  "measurements": {
+    "ch7_slow.spent": "855",
+    "ch7_slow.refused_locally": 0,
+    "ch7_slow.acquire_failures": 0,
+    "ch7_true.spent": "855",
+    "ch7_true.refused_locally": 0,
+    "ch7_true.acquire_failures": 0,
+    "ch7_fast.spent": "0",
+    "ch7_fast.refused_locally": 417,
+    "ch7_fast.acquire_failures": 2,
+    "leases_reaped": 6,
+    "settlements_refused_as_anomalies": 810,
+    "spent_by_the_peps": "1710",
+    "committed_in_the_books": "900.0000",
+    "final_sweep_readable": true
+  },
+  "loads": [],
+  "notes": [
+    "Three PEP logins with clocks -60 s, 0 and +60 s off true time; 12 s leases; the reaper sweeps every 0.5 s on the ledger's clock. Run at migration 0015, the old rule: a lease stamped on the PEP's clock."
+  ],
+  "verdict": "held"
+}

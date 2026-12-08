@@ -19,6 +19,12 @@ REST route calls. The demo's claim is that the PEP decides a call the same way o
 protocol, which can only be checked if the tools behind it answer the same way too.
 `initialize`, sessions and SSE streaming are not implemented — nothing the PEP decides depends
 on them (spec 10 §3.1).
+
+**A witnessed rail (spec 14).** Given a `witness`, the payment tool counts each payment
+against the voucher the PEP sent with it before accepting it, and refuses with `402` (or, over
+MCP, a tool error) when the witness does. Without one it accepts every payment, as before. The
+witness is anything with an async `redeem(voucher, amount)`; `scripts/serve_tools.py` wires
+`agentiam_controlplane.witness.Witness`, so this package depends on nothing new.
 """
 
 from __future__ import annotations
@@ -27,10 +33,12 @@ import hashlib
 import json
 from collections.abc import Callable
 from decimal import Decimal
-from typing import Any, Final
+from typing import Any, Final, Protocol, TypeGuard
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse
+
+from agentiam_core.voucher import VOUCHER_HEADER
 
 __all__ = [
     "BANK_CHANGE",
@@ -154,6 +162,48 @@ def _payment(body: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+class WitnessVerdict(Protocol):
+    """What a witness answers: accepted, or refused with a reason."""
+
+    @property
+    def accepted(self) -> bool:
+        """Whether the rail may pay."""
+        ...
+
+    @property
+    def reason(self) -> str | None:
+        """Why not, as the wire value the caller is told."""
+        ...
+
+
+class PaymentWitness(Protocol):
+    """Counts a payment against its voucher before the rail pays it (spec 14 §5)."""
+
+    async def redeem(self, voucher: str | None, amount: Decimal) -> WitnessVerdict:
+        """Count `amount` against `voucher`, or refuse."""
+        ...
+
+
+async def _witness_payment(
+    witness: PaymentWitness, voucher: str | None, body: dict[str, Any]
+) -> dict[str, Any]:
+    """Validate a payment, have the witness count it, and only then accept it.
+
+    The amount is the rail's own reading of the body it is about to pay.
+
+    Raises:
+        HTTPException: 400 for a malformed payment, before the witness sees it; 402 when the
+            witness refuses.
+    """
+    payment = _payment(body)
+    verdict = await witness.redeem(voucher, Decimal(payment["amount"]))
+    if not verdict.accepted:
+        raise HTTPException(
+            status_code=402, detail={"error": "payment_refused", "reason": verdict.reason}
+        )
+    return payment
+
+
 def _email(body: dict[str, Any], *, prefix: str) -> dict[str, Any]:
     to = body.get("to")
     if not to:
@@ -257,12 +307,14 @@ def _call_tool(request_id: object, params: object) -> dict[str, Any]:
     )
 
 
-def create_tools_app() -> FastAPI:
+def create_tools_app(witness: PaymentWitness | None = None) -> FastAPI:
     """One ASGI app carrying all four stub tools.
 
     One app rather than four processes because the PEP proxies by path, and the demo's point
     is the gateway in front of them rather than the topology behind it. Splitting them is a
     compose-file change, not a code change.
+
+    With a `witness`, payments are counted against their voucher first (spec 14 §5).
     """
     app = FastAPI(title="AgentIAM stub tools", docs_url=None, redoc_url=None)
 
@@ -299,13 +351,15 @@ def create_tools_app() -> FastAPI:
     # -- payments ------------------------------------------------------------------
 
     @app.post("/payments")
-    async def initiate_payment(body: dict[str, Any]) -> dict[str, Any]:
+    async def initiate_payment(body: dict[str, Any], request: Request) -> dict[str, Any]:
         """Accept a payment and echo what was charged.
 
         The echoed `amount` is what the PEP settles against at step 9 — spec 04 §4.3's
         `actual`, which may differ from what was reserved. Returning it is what makes the
         commit path exercisable end to end.
         """
+        if witness is not None:
+            return await _witness_payment(witness, request.headers.get(VOUCHER_HEADER), body)
         return _payment(body)
 
     # -- email ---------------------------------------------------------------------
@@ -348,7 +402,41 @@ def create_tools_app() -> FastAPI:
         if method == "tools/list":
             return JSONResponse(_rpc_result(request_id, {"tools": list(MCP_TOOLS)}))
         if method == "tools/call":
-            return JSONResponse(_call_tool(request_id, message.get("params")))
+            params = message.get("params")
+            if witness is not None and _is_payment_call(params):
+                refusal = await _mcp_refusal(witness, request.headers.get(VOUCHER_HEADER), params)
+                if refusal is not None:
+                    return JSONResponse(
+                        _rpc_result(
+                            request_id,
+                            {"content": [{"type": "text", "text": refusal}], "isError": True},
+                        )
+                    )
+            return JSONResponse(_call_tool(request_id, params))
         return JSONResponse(_rpc_error(request_id, _METHOD_NOT_FOUND, f"no method {method!r}"))
 
     return app
+
+
+def _is_payment_call(params: object) -> TypeGuard[dict[str, Any]]:
+    return isinstance(params, dict) and params.get("name") == "initiate_payment"
+
+
+async def _mcp_refusal(
+    witness: PaymentWitness, voucher: str | None, params: dict[str, Any]
+) -> str | None:
+    """Spec 14 over MCP: `None` lets the call through; a string is the refusal to report.
+
+    Malformed arguments are left to `_call_tool`, which reports them as it always has; the
+    witness sees only a payment the rail would otherwise make.
+    """
+    arguments = params.get("arguments")
+    if not isinstance(arguments, dict):
+        return None
+    try:
+        await _witness_payment(witness, voucher, arguments)
+    except HTTPException as exc:
+        if exc.status_code != 402:
+            return None
+        return json.dumps(exc.detail)
+    return None

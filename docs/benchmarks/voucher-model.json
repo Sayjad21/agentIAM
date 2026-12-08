@@ -1,0 +1,221 @@
+{
+  "generated_by": "scripts/run_voucher_model_check.py",
+  "python": "3.12.4",
+  "exhaustive_bounds": {
+    "total": 4,
+    "cap": 2,
+    "window": 2,
+    "max_time": 4,
+    "max_leases": 3
+  },
+  "walk_bounds": {
+    "total": 20,
+    "cap": 5,
+    "window": 4,
+    "max_time": 30,
+    "max_leases": 12
+  },
+  "walks": {
+    "count": 2000,
+    "length": 80,
+    "seed": 1
+  },
+  "variants": [
+    {
+      "mutant": null,
+      "exhaustive": {
+        "complete": true,
+        "states": 2733629,
+        "violated": [],
+        "traces": {}
+      },
+      "walked": {
+        "steps": 159680,
+        "violated": []
+      },
+      "seconds": 68.0
+    },
+    {
+      "mutant": "settled-charge",
+      "exhaustive": {
+        "complete": false,
+        "states": 12268,
+        "violated": [
+          "money"
+        ],
+        "traces": {
+          "money": [
+            "acquire 1 -> 1",
+            "pay 0 1",
+            "release 0",
+            "report",
+            "finalize 0",
+            "acquire 2 -> 2",
+            "pay 1 2"
+          ]
+        }
+      },
+      "walked": {
+        "steps": 159827,
+        "violated": [
+          "money"
+        ]
+      },
+      "seconds": 7.6
+    },
+    {
+      "mutant": "no-hold",
+      "exhaustive": {
+        "complete": false,
+        "states": 1518,
+        "violated": [
+          "money",
+          "books"
+        ],
+        "traces": {
+          "books": [
+            "acquire 1 -> 1",
+            "pay 0 1",
+            "release 0"
+          ],
+          "money": [
+            "acquire 1 -> 1",
+            "pay 0 1",
+            "release 0",
+            "acquire 2 -> 2",
+            "pay 1 2"
+          ]
+        }
+      },
+      "walked": {
+        "steps": 158924,
+        "violated": [
+          "money",
+          "books"
+        ]
+      },
+      "seconds": 7.1
+    },
+    {
+      "mutant": "no-grant-check",
+      "exhaustive": {
+        "complete": false,
+        "states": 152,
+        "violated": [
+          "money"
+        ],
+        "traces": {
+          "money": [
+            "acquire 1 -> 1",
+            "pay 0 1",
+            "pay 0 2"
+          ]
+        }
+      },
+      "walked": {
+        "steps": 103261,
+        "violated": [
+          "money",
+          "pool"
+        ]
+      },
+      "seconds": 2.3
+    },
+    {
+      "mutant": "late-claim",
+      "exhaustive": {
+        "complete": false,
+        "states": 1717,
+        "violated": [
+          "money",
+          "books"
+        ],
+        "traces": {
+          "books": [
+            "acquire 1 -> 1",
+            "release 0",
+            "pay 0 1"
+          ],
+          "money": [
+            "acquire 1 -> 1",
+            "release 0",
+            "acquire 2 -> 2",
+            "pay 0 1",
+            "pay 1 2"
+          ]
+        }
+      },
+      "walked": {
+        "steps": 159742,
+        "violated": [
+          "money",
+          "books"
+        ]
+      },
+      "seconds": 7.3
+    },
+    {
+      "mutant": "no-close",
+      "exhaustive": {
+        "complete": false,
+        "states": 12668,
+        "violated": [
+          "money",
+          "books"
+        ],
+        "traces": {
+          "books": [
+            "acquire 1 -> 1",
+            "pay 0 2",
+            "release 0",
+            "finalize 0",
+            "pay 0 1"
+          ],
+          "money": [
+            "acquire 1 -> 1",
+            "pay 0 2",
+            "release 0",
+            "finalize 0",
+            "acquire 2 -> 2",
+            "pay 0 1",
+            "pay 1 2"
+          ]
+        }
+      },
+      "walked": {
+        "steps": 159303,
+        "violated": [
+          "money",
+          "books"
+        ]
+      },
+      "seconds": 7.4
+    },
+    {
+      "mutant": "no-journal",
+      "exhaustive": {
+        "complete": false,
+        "states": 738,
+        "violated": [
+          "money"
+        ],
+        "traces": {
+          "money": [
+            "acquire 2 -> 2",
+            "pay 0 1",
+            "crash",
+            "pay 0 2"
+          ]
+        }
+      },
+      "walked": {
+        "steps": 159852,
+        "violated": [
+          "money",
+          "books"
+        ]
+      },
+      "seconds": 7.5
+    }
+  ]
+}

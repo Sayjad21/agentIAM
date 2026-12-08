@@ -446,3 +446,16 @@ class TestThroughTheGateway:
             method="POST", path="/payments", headers=bearer(mandate), body=_pay("offshore-acct-99")
         )
         assert not isinstance(paid, Refused)
+
+
+async def test_metrics_report_the_audit_emitters_health() -> None:
+    """CH-12: a failing audit store must be visible to an operator, not only in a log."""
+    pipeline, _, _ = await a_pipeline()
+    async with await _gateway(pipeline) as client:
+        scraped = (await client.get("/metrics")).text
+    for name in (
+        "agentiam_pep_audit_backlog",
+        "agentiam_pep_audit_write_failures_total",
+        "agentiam_pep_audit_records_lost_total",
+    ):
+        assert name in scraped

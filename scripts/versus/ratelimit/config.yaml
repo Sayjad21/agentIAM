@@ -1,0 +1,8 @@
+# The Envoy rate limit service's rule: 100 payments an hour on /pay, across every replica.
+domain: agentgateway
+descriptors:
+  - key: path
+    value: /pay
+    rate_limit:
+      unit: hour
+      requests_per_unit: 100

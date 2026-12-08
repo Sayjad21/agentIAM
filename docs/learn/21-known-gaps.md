@@ -83,7 +83,9 @@ acted, but the residual is real. *Partially mitigated.*
 
 **Under-reported spend (TM-23).** An agent reports spending less than it did. Over-reporting is
 clamped and cannot break the invariant; under-reporting is flagged wherever the PEP can
-cross-check, and not otherwise prevented. *Accepted.*
+cross-check, and not otherwise prevented. *Accepted*, except on a **witnessed** budget (spec
+14): there the payment rail counts each payment against a voucher before moving it, and the
+books and the share use the rail's count, so hidden spend is booked and named. Off by default.
 
 **Clock skew beyond the configured margin (TM-22).** The two-sided margin is correct only while
 real skew stays inside it. *Partially mitigated*, and the configuration refuses a TTL too small

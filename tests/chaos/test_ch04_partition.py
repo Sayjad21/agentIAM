@@ -18,8 +18,9 @@ The invariant sidecar keeps a **direct** engine while the PEP gets the proxied o
 checker can still watch the ledger the PEP has lost. CH-1 could not do that — there the
 database really was gone — and the contrast is why both scenarios exist.
 
-One thing this scenario found rather than confirmed is in
-`test_a_partitioned_pep_cannot_shut_down_gracefully`.
+One thing this scenario found rather than confirmed, that a partitioned PEP could not shut
+down, is closed by ADR-095 and now asserted the other way in
+`test_a_partitioned_pep_shuts_down_within_a_bound`.
 """
 
 from __future__ import annotations
@@ -47,6 +48,10 @@ pytestmark = pytest.mark.chaos
 
 POOL_TOTAL = Decimal("2000.0000")
 LEASE_SIZE = Decimal("200.0000")
+#: How long a partitioned PEP's graceful shutdown may take (gap 21, ADR-095). Measured at
+#: 35.1 s: ADR-094's 30 s `retire_wait` for an owed settlement plus 5 s statement and connect
+#: bounds. The margin is for a slow host, not for a missing bound.
+SHUTDOWN_BOUND_S = 60.0
 PAYMENT = Decimal("20.0000")
 
 #: The hot path must stay this fast with an infinitely slow ledger behind it. Generous
@@ -78,8 +83,8 @@ async def partitioned(
     finally:
         # Heal first, so a pool still waiting on a top-up gets an answer rather than
         # nothing; `PepStack.aclose` bounds every step regardless, because a partitioned
-        # pool genuinely cannot drain (see `test_a_partitioned_pep_cannot_shut_down_
-        # gracefully`) and a hung teardown discards a result that was already produced.
+        # pool's close takes about 35 s (`test_a_partitioned_pep_shuts_down_within_a_bound`)
+        # and a hung teardown would discard a result that was already produced.
         proxy.heal()
         await stack.aclose(graceful=True, timeout=10)
         await proxy.aclose()
@@ -204,37 +209,38 @@ class TestPartition:
 
         assert run.sidecar.clean, f"invariant violated: {run.sidecar.violations}"
 
-    async def test_a_partitioned_pep_cannot_shut_down_gracefully(
+    async def test_a_partitioned_pep_shuts_down_within_a_bound(
         self, partitioned: tuple[PepStack, FaultProxy], migrated_engine: AsyncEngine
     ) -> None:
-        """A finding, not a confirmation — and it turned out to be worse than expected.
+        """Gap 21, closed by ADR-095: a partitioned PEP's graceful shutdown ends on its own.
 
-        `LeasePool.aclose()` drains in-flight top-ups and then `RELEASE`s every held lease.
-        Both halves need the ledger, so a PEP asked to stop while partitioned does not stop.
+        Until 2026-12-05 this test pinned the opposite. `LeasePool.aclose()` drains in-flight
+        top-ups and then `RELEASE`s, both need the ledger, and nothing bounded a ledger call:
+        `asyncio.wait_for` cancelled into SQLAlchemy's greenlet bridge while asyncpg sat on
+        the dead socket, measured stuck for five minutes against a 5 s bound, and only healing
+        the partition released it.
 
-        That much was the expected finding. What the first run of this test added is that
-        **the timeout meant to bound it does not bound it.** `asyncio.wait_for` cancels the
-        coroutine; the cancellation arrives inside SQLAlchemy's greenlet bridge while
-        asyncpg is blocked writing to a black-holed socket; and the driver's own cleanup
-        path — rollback, then close — needs that same socket. A five-second `wait_for`
-        around `aclose()` was still stuck when the run was killed five minutes later. So
-        this test starts the shutdown as a task and *waits* on it without cancelling: the
-        only thing that ends it is the partition healing.
+        ADR-095 bounds every ledger statement and every connect at 5 s, and aborts a
+        connection whose statement timed out instead of closing it gracefully: asyncpg's
+        graceful close waits for a cancel request that, behind a black hole, never ends.
+        Measured: the shutdown completes 35.1 s into the partition, most of it ADR-094's wait
+        for the owed settlement (`retire_wait`, 30 s), after which the pool keeps the lease
+        for the reaper rather than release it owing. The money is as safe as in CH-3: the
+        lease strands for at most TTL + S, and a settlement that never arrives is spec 04
+        §14's item 3.
 
-        The money is safe either way. The lease expires and `REAP` reclaims it, which is
-        CH-3's bound and precisely what the protocol is designed to survive. What is lost
-        is availability on restart: an orchestrator's `SIGTERM` grace period elapses, the
-        PEP is killed anyway, and a graceful shutdown becomes CH-3.
-
-        Pinned here so a future change to `aclose()` shows up in this file rather than in a
-        deployment.
+        Waited on with `asyncio.wait`, not cancelled, so a regression fails here instead of
+        hanging the suite.
         """
         stack, proxy = partitioned
 
         async with chaos_run(
             "CH-04-shutdown",
             title="Partition PEP <-> ledger — graceful shutdown",
-            expected="a partitioned PEP cannot complete `LeasePool.aclose()`",
+            expected=(
+                "a partitioned PEP's `LeasePool.aclose()` completes within a bound, without "
+                "the partition healing"
+            ),
             engine=migrated_engine,
         ) as run:
             await stack.pay(PAYMENT)
@@ -256,31 +262,34 @@ class TestPartition:
             # One more reserve past the low-water mark schedules the top-up that will hang.
             await stack.pay(PAYMENT)
 
-            # Started, then waited on *without* cancelling — see the docstring. Cancelling
-            # is what does not work, and the point of the test is that nothing the caller
-            # does short of restoring the network ends this.
+            loop = asyncio.get_running_loop()
+            started = loop.time()
             shutdown = asyncio.ensure_future(stack.pool.aclose())
-            done, _pending = await asyncio.wait({shutdown}, timeout=5.0)
+            done, _pending = await asyncio.wait({shutdown}, timeout=SHUTDOWN_BOUND_S)
             closed = bool(done)
-            run.measure("graceful_close_completed_within_5s", closed)
-            assert not closed, (
-                "the pool closed cleanly while partitioned — `aclose()` no longer needs the "
-                "ledger to shut down. Good news: rewrite this test and close STATUS.md gap 21"
+            run.measure("graceful_close_completed_while_partitioned", closed)
+            run.measure("graceful_close_seconds", round(loop.time() - started, 1))
+            run.measure("leases_kept_owing", stack.pool.kept_owing)
+            if closed:
+                raised = shutdown.exception()
+                run.measure("graceful_close_raised", repr(raised) if raised else None)
+            assert closed, (
+                f"a partitioned PEP did not finish shutting down within {SHUTDOWN_BOUND_S} s: "
+                "STATUS.md gap 21 is back"
             )
 
-            run.event("healing; the pending shutdown should now complete")
+            run.event("healing")
             proxy.heal()
-            released = bool((await asyncio.wait({shutdown}, timeout=30.0))[0])
-            run.measure("graceful_close_completed_after_heal", released)
             run.note(
-                "A partitioned PEP cannot complete a graceful shutdown: `aclose()` drains "
-                "in-flight top-ups and then RELEASEs, and both need the ledger. Worse, the "
-                "timeout meant to bound it does not: `asyncio.wait_for` cancels into "
-                "SQLAlchemy's greenlet bridge while asyncpg is blocked on the dead socket, "
-                "and the driver's own rollback/close needs that same socket — measured stuck "
-                "for 5 minutes against a 5 s bound. Healing the partition is what releases "
-                "it. The stranded lease is bounded by TTL + S (CH-3), so this costs "
-                "availability on restart, not correctness. See STATUS.md gap 21."
+                "Until ADR-095 a partitioned PEP could not complete a graceful shutdown: "
+                "`aclose()` drains in-flight top-ups and then RELEASEs, both need the ledger, "
+                "and nothing bounded a ledger call; only healing the partition released it. "
+                "Every ledger statement and connect is now bounded at 5 s, and a connection "
+                "whose statement timed out is aborted rather than closed gracefully, because "
+                "asyncpg's graceful close waits for a cancel request that a black hole never "
+                "answers. The shutdown now ends inside the partition, mostly spent in ADR-094's "
+                "wait for the owed settlement; the pool then keeps the lease for the reaper, "
+                "so it strands for at most TTL + S, as in CH-3."
             )
 
         assert run.sidecar.clean, f"invariant violated: {run.sidecar.violations}"

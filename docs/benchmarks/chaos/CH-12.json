@@ -1,0 +1,118 @@
+{
+  "scenario": "CH-12",
+  "title": "Disk full on the audit ledger",
+  "expected": "requests denied; alert raised",
+  "run_id": "9188baf5-2c70-4eab-9894-f236cf862ebc",
+  "started_at": "2026-12-05T10:05:16.958261+00:00",
+  "duration_s": 3.911,
+  "invariant": {
+    "interval_s": 0.25,
+    "samples": 17,
+    "held": 17,
+    "violated": 0,
+    "unavailable": 0,
+    "violations": [],
+    "unavailable_reasons": []
+  },
+  "timeline": [
+    {
+      "t_s": 0.0,
+      "event": "scenario started"
+    },
+    {
+      "t_s": 0.271,
+      "event": "filling the audit volume"
+    },
+    {
+      "t_s": 3.467,
+      "event": "freeing the audit volume"
+    },
+    {
+      "t_s": 3.909,
+      "event": "scenario ended"
+    },
+    {
+      "t_s": 3.909,
+      "event": "final sweep"
+    }
+  ],
+  "measurements": {
+    "volume_filled": true,
+    "metric_audit_write_failures_total": 46.0,
+    "served_while_full": 35,
+    "refused_503_fail_closed": 45,
+    "statuses_while_full": {
+      "200": 35,
+      "503": 45
+    },
+    "audit_writes_failed": 46,
+    "audit_records_lost": 0,
+    "audit_records": 55,
+    "served_in_all": 55,
+    "audit_chain_ok": true,
+    "paid": "550.0000",
+    "committed": "550.0000",
+    "final_sweep_readable": true
+  },
+  "loads": [
+    {
+      "label": "healthy",
+      "sent": 10,
+      "ok": 10,
+      "dropped": 0,
+      "by_status": {
+        "200": 10
+      },
+      "by_reason": {},
+      "errors": [],
+      "latency_ms": {
+        "p50": 6.258,
+        "p99": 9.343,
+        "max": 9.343,
+        "mean": 6.469
+      }
+    },
+    {
+      "label": "audit volume full",
+      "sent": 80,
+      "ok": 35,
+      "dropped": 0,
+      "by_status": {
+        "200": 35,
+        "503": 45
+      },
+      "by_reason": {
+        "CONTROL_PLANE_UNAVAILABLE_FAIL_CLOSED": 45
+      },
+      "errors": [],
+      "latency_ms": {
+        "p50": 3.576,
+        "p99": 10.465,
+        "max": 10.465,
+        "mean": 4.295
+      }
+    },
+    {
+      "label": "recovered",
+      "sent": 10,
+      "ok": 10,
+      "dropped": 0,
+      "by_status": {
+        "200": 10
+      },
+      "by_reason": {},
+      "errors": [],
+      "latency_ms": {
+        "p50": 5.327,
+        "p99": 6.787,
+        "max": 6.787,
+        "mean": 5.527
+      }
+    }
+  ],
+  "notes": [
+    "audit_records on its own tablespace, an 8 MB tmpfs at /mnt/audit, filled by a filler table until Postgres answers disk_full. WAL and every other table keep their space. Audit buffer of 32.",
+    "filler stopped: DBAPIError: (sqlalchemy.dialects.postgresql.asyncpg.Error) <class 'asyncpg.exceptions.DiskFullError'>: could not extend file \"pg_tblspc/16576/PG_16_202307071/16384/16580\": "
+  ],
+  "verdict": "held"
+}

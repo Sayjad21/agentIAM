@@ -55,6 +55,8 @@ class FakeLedger:
         #: Refuse as the ledger does a login that has drawn its share (BC-03).
         self.capped = False
         self.gate: asyncio.Event | None = None
+        #: Issue each grant a voucher, as a witnessed budget does (spec 14 §3).
+        self.vouchers = False
 
     async def acquire(
         self,
@@ -80,7 +82,9 @@ class FakeLedger:
             return None
         if self.available is not None:
             self.available -= granted
-        return LeaseGrant(id=uuid.uuid4(), granted=granted, expires_at=now + ttl)
+        lease_id = uuid.uuid4()
+        voucher = lease_id.hex * 2 if self.vouchers else None
+        return LeaseGrant(id=lease_id, granted=granted, expires_at=now + ttl, voucher=voucher)
 
     async def release(self, *, lease_id: uuid.UUID) -> None:
         self.released.append(lease_id)
@@ -120,6 +124,48 @@ class TestPriming:
         await pool.prime(SPEND)
         await pool.prime(SPEND)
         assert len(ledger.acquired) == 1
+
+
+class TestVouchers:
+    """Spec 14 §4: the pool keeps each lease's voucher, for the call its reservation funds."""
+
+    async def test_a_reservation_finds_the_voucher_of_the_lease_that_funded_it(self) -> None:
+        ledger = FakeLedger()
+        ledger.vouchers = True
+        pool = a_pool(ledger)
+        await pool.prime(SPEND)
+        reservation = pool.reserve(SPEND, Decimal(10))
+        assert pool.voucher_for(reservation.lease_id) == reservation.lease_id.hex * 2
+
+    async def test_a_lease_without_one_and_an_unknown_lease_have_none(self) -> None:
+        pool = a_pool(FakeLedger())
+        await pool.prime(SPEND)
+        reservation = pool.reserve(SPEND, Decimal(10))
+        assert pool.voucher_for(reservation.lease_id) is None
+        assert pool.voucher_for(uuid.uuid4()) is None
+
+    async def test_a_top_up_carries_the_new_leases_voucher(self) -> None:
+        ledger = FakeLedger()
+        ledger.vouchers = True
+        pool = a_pool(ledger)
+        await pool.prime(SPEND)
+        first = pool.reserve(SPEND, Decimal(80))
+        await pool.drain()
+        second = pool.reserve(SPEND, Decimal(10))
+        assert second.lease_id != first.lease_id
+        assert pool.voucher_for(second.lease_id) == second.lease_id.hex * 2
+
+    def test_the_grant_built_on_the_local_clock_keeps_the_voucher(self) -> None:
+        now = datetime(2026, 12, 5, tzinfo=UTC)
+        grant = LeaseGrant.on_local_clock(
+            id=uuid.uuid4(),
+            granted=Decimal(1),
+            granted_at=now,
+            expires_at=now + timedelta(seconds=60),
+            sent_at=now,
+            voucher="v",
+        )
+        assert grant.voucher == "v"
 
 
 class TestReserveIsLocal:

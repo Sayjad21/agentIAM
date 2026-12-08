@@ -20,7 +20,7 @@ param(
                  'demo-tamper', 'demo-untamper', 'demo-hijack', 'demo-custody', 'demo-taint',
                  'logs', 'ps',
                  'test', 'test-unit', 'test-integration', 'test-e2e', 'chaos', 'lint', 'fmt',
-                 'typecheck', 'check', 'bench', 'cov', 'security', 'sbom', 'benchmarks', 'bench-compare', 'bench-lease-sizing', 'bench-exposure', 'bench-taint', 'evidence',
+                 'typecheck', 'check', 'bench', 'cov', 'security', 'sbom', 'benchmarks', 'bench-compare', 'bench-lease-sizing', 'bench-exposure', 'bench-taint', 'bench-lease-model', 'bench-voucher-model', 'bench-witness-journal', 'bench-compromised-pep', 'bench-versus', 'evidence',
                  'clean', 'nuke')]
     [string]$Target = 'help'
 )
@@ -78,8 +78,13 @@ switch ($Target) {
             'benchmarks'       = 'Regenerate docs/benchmarks/performance.md from committed JSON'
             'bench-compare'    = 'AgentIAM vs token exchange and a per-call ledger check (APICTA-08)'
             'bench-lease-sizing' = 'Fixed vs adaptive lease sizing: refusals, round trips, idle budget held (BC-03)'
-            'bench-exposure'   = 'What a compromised PEP takes under six designs, and what each refuses (BC-05)'
+            'bench-exposure'   = 'What a compromised PEP takes under seven designs, and what each refuses (BC-05)'
             'bench-taint'      = 'Which injected payees none, lineage and provenance escalate, and the cost (BC-07)'
+            'bench-lease-model' = 'The lease protocol checked exhaustively, with each guard removed (GAP-B)'
+            'bench-voucher-model' = 'Spend vouchers checked exhaustively, with each safeguard removed (spec 14)'
+            'bench-witness-journal' = 'What the witness journal costs a payment (ADR-098)'
+            'bench-versus'      = 'AgentIAM against agentgateway and LiteLLM on six faults (ADR-099)'
+            'bench-compromised-pep' = 'A compromised PEP that over-acquires, replays and under-reports (needs Docker)'
             'evidence'         = 'Regenerate docs/evidence/evidence-pack.html (T-055)'
             'clean'            = 'Remove caches and build artifacts'
             'nuke'             = 'Stop infrastructure and delete its volumes (destroys local data)'
@@ -271,6 +276,26 @@ switch ($Target) {
     'bench-exposure' {
         # A model, deterministic: no Docker (ADR-089).
         Invoke-Step @('uv', 'run', 'python', 'scripts/run_exposure_benchmark.py')
+    }
+    'bench-lease-model' {
+        # Pure Python, no Docker: every interleaving within small bounds (research GAP-B).
+        Invoke-Step @('uv', 'run', 'python', 'scripts/run_lease_model_check.py')
+    }
+    'bench-voucher-model' {
+        # Pure Python, no Docker: spec 14 section 7's theorem, as built and per mutant (about 2 min).
+        Invoke-Step @('uv', 'run', 'python', 'scripts/run_voucher_model_check.py')
+    }
+    'bench-witness-journal' {
+        # Pure Python, no Docker: three witnesses timed against a stub ledger, a few seconds.
+        Invoke-Step @('uv', 'run', 'python', 'scripts/bench_witness_journal.py')
+    }
+    'bench-versus' {
+        # Pulls agentgateway, the Envoy rate limit service and LiteLLM; about an hour for three runs.
+        Invoke-Step @('uv', 'run', 'python', 'scripts/run_versus.py')
+    }
+    'bench-compromised-pep' {
+        # Starts its own Postgres and two PEP logins.
+        Invoke-Step @('uv', 'run', 'python', 'scripts/run_compromised_pep_experiment.py')
     }
     'bench-taint' {
         # The PEP's own taint code over the eight injection forms: no Docker (spec 13 §10).

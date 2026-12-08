@@ -13,6 +13,10 @@ Per design, profile and seed, three runs over one trace:
   15 minutes, 1, 2 and 4 hours after;
 * **outage** — the ledger is unreachable for two minutes, five hours in: what is refused then
   that the same requests were not refused without the outage.
+
+Then a **rate sweep** compares the two designs that bound the money, B4 (issuer controls) and
+AgentIAM, as the same demand arrives in smaller and smaller payments: what each costs the ledger
+per PEP-hour, and whether a request waits for it.
 """
 
 from __future__ import annotations
@@ -36,6 +40,7 @@ if str(_REPO_ROOT) not in sys.path:
 from scripts.compromised_pep_model import (  # noqa: E402
     CentralCheck,
     FairShare,
+    IssuerControls,
     Leases,
     Profile,
     Scenario,
@@ -72,6 +77,20 @@ PROFILES: Final = (
     Profile("skewed", (1, 1 / 2, 1 / 3, 1 / 4), 0.8),
     Profile("burst", (1, 1, 1, 1), 0.5, burst=0.3, burst_start_s=3 * 3600.0),
 )
+#: The rate sweep: 10 % of the pool over one hour, so no share binds and only cost differs.
+RATE_PROFILE: Final = Profile("rates", (1, 1, 1, 1), 0.1)
+RATE_HORIZON_S: Final = 3600.0
+RATE_SCALES: Final = (Decimal(1), Decimal("0.02"), Decimal("0.002"))
+RATE_SHARE: Final = Decimal("0.1")
+RATE_SEEDS: Final = (1, 2, 3)
+
+#: What each family's compromised PEP can send to the money, as the page states it.
+MONEY: Final = {
+    "baseline": "unbounded: the upstream trusts the PEP",
+    "agentiam": "the loss, if witnessed (spec 14); unbounded if not",
+    "issuer": "the loss: the issuer authorizes every payment",
+}
+
 PROFILE_TEXT: Final = {
     "even": "Even demand: 80% of the pool over the day, a quarter per PEP",
     "skewed": "Skewed demand: 80% of the pool, split 48 / 24 / 16 / 12% (Zipf)",
@@ -87,13 +106,18 @@ class Entry:
     build: Callable[[], Design]
     waits_on_ledger: bool
     share: Decimal | None = None
+    #: `baseline`, `agentiam` or `issuer`: which `MONEY` statement applies.
+    family: str = "baseline"
 
 
 def entries() -> tuple[Entry, ...]:
-    """The matrix: the four baselines, then AgentIAM at each share."""
+    """The matrix: the four baselines, AgentIAM at each share, then B4 at each share."""
 
     def leases(share: Decimal) -> Callable[[], Design]:
         return lambda: Leases(TOTAL, PEPS, LEASE, max_fraction=share, ttl_s=TTL_S)
+
+    def issuer(share: Decimal) -> Callable[[], Design]:
+        return lambda: IssuerControls(TOTAL, PEPS, max_fraction=share, window_s=WINDOW_S)
 
     return (
         Entry("b1", lambda: CentralCheck(TOTAL), waits_on_ledger=True),
@@ -105,7 +129,17 @@ def entries() -> tuple[Entry, ...]:
         ),
         Entry("b3", leases(Decimal(1)), waits_on_ledger=False),
         *(
-            Entry(f"agentiam-{share}", leases(share), waits_on_ledger=False, share=share)
+            Entry(
+                f"agentiam-{share}",
+                leases(share),
+                waits_on_ledger=False,
+                share=share,
+                family="agentiam",
+            )
+            for share in SHARES
+        ),
+        *(
+            Entry(f"b4-{share}", issuer(share), waits_on_ledger=True, share=share, family="issuer")
             for share in SHARES
         ),
     )
@@ -117,6 +151,49 @@ def _spread(values: Sequence[float]) -> dict[str, float]:
         "min": round(min(values), 6),
         "max": round(max(values), 6),
     }
+
+
+async def measure_rates(seeds: Sequence[int] = RATE_SEEDS) -> list[dict[str, Any]]:
+    """B4 and AgentIAM at one share, as the same demand arrives in smaller payments."""
+    pep_hours = PEPS * RATE_HORIZON_S / 3600
+    rows: list[dict[str, Any]] = []
+    for scale in RATE_SCALES:
+        metrics: dict[str, list[float]] = {}
+        for seed in seeds:
+            payments = generate(
+                RATE_PROFILE,
+                total=TOTAL,
+                horizon_s=RATE_HORIZON_S,
+                seed=seed,
+                amount_scale=scale,
+            )
+            card = IssuerControls(TOTAL, PEPS, max_fraction=RATE_SHARE, window_s=WINDOW_S)
+            ours = Leases(TOTAL, PEPS, LEASE, max_fraction=RATE_SHARE, ttl_s=TTL_S)
+            on_card = await simulate(card, payments, Scenario(), horizon_s=RATE_HORIZON_S)
+            on_ours = await simulate(ours, payments, Scenario(), horizon_s=RATE_HORIZON_S)
+            claims = sum(pep.leases for pep in ours.pool)
+            for name, value in (
+                ("payments", len(payments) / pep_hours),
+                ("issuer_trips", on_card.trips / pep_hours),
+                ("agentiam_trips", on_ours.trips / pep_hours),
+                ("witness_claims", claims / pep_hours),
+                ("issuer_refused", on_card.refusal_rate),
+                ("agentiam_refused", on_ours.refusal_rate),
+            ):
+                metrics.setdefault(name, []).append(value)
+        mean_payment = Decimal(str(sum(float(a) * w for a, w in _AMOUNT_MIX))) * scale
+        rows.append(
+            {
+                "amount_scale": str(scale),
+                "mean_payment": str(mean_payment.quantize(Decimal("0.01"))),
+                **{name: round(statistics.fmean(v), 3) for name, v in metrics.items()},
+            }
+        )
+    return rows
+
+
+#: The trace's payment sizes and weights, for the mean shown in the rate sweep.
+_AMOUNT_MIX: Final = ((50, 0.30), (100, 0.30), (250, 0.20), (500, 0.15), (1000, 0.05))
 
 
 async def measure(seeds: Sequence[int] = SEEDS) -> dict[str, Any]:
@@ -179,6 +256,12 @@ async def measure(seeds: Sequence[int] = SEEDS) -> dict[str, Any]:
             "outage_s": list(OUTAGE),
             "seeds": list(seeds),
             "doorman_refresh_s": 30.0,
+            "rate_sweep": {
+                "demand": RATE_PROFILE.demand,
+                "horizon_s": RATE_HORIZON_S,
+                "share": str(RATE_SHARE),
+                "seeds": list(RATE_SEEDS),
+            },
         },
         "profiles": [
             {"name": p.name, "text": PROFILE_TEXT[p.name], "weights": list(p.weights)}
@@ -190,10 +273,12 @@ async def measure(seeds: Sequence[int] = SEEDS) -> dict[str, Any]:
                 "name": names[e.key],
                 "waits_on_ledger": e.waits_on_ledger,
                 "share": None if e.share is None else str(e.share),
+                "family": e.family,
             }
             for e in entries()
         ],
         "results": results,
+        "rates": await measure_rates(),
     }
 
 
@@ -224,7 +309,47 @@ def _design_names(results: dict[str, Any]) -> dict[str, str]:
 
 
 def _agentiam(results: dict[str, Any]) -> list[dict[str, Any]]:
-    return [d for d in results["designs"] if d["share"] is not None]
+    return [d for d in results["designs"] if d["family"] == "agentiam"]
+
+
+def _issuer(results: dict[str, Any]) -> list[dict[str, Any]]:
+    return [d for d in results["designs"] if d["family"] == "issuer"]
+
+
+def _pair(results: dict[str, Any], issuer: dict[str, Any]) -> dict[str, Any]:
+    """The AgentIAM design at `issuer`'s share."""
+    return next(d for d in _agentiam(results) if d["share"] == issuer["share"])
+
+
+def _money_finding(results: dict[str, Any]) -> list[str]:
+    """B4 against AgentIAM at the same share, from the JSON."""
+    res, hour = results["results"], "loss_3600"
+    pairs = [(b4, _pair(results, b4)) for b4 in _issuer(results)]
+    loss_gap = max(
+        abs(res[p][b["key"]][hour]["mean"] - res[p][a["key"]][hour]["mean"])
+        for p in res
+        for b, a in pairs
+    )
+    refused_gap = max(
+        abs(res[p][b["key"]]["refused"]["mean"] - res[p][a["key"]]["refused"]["mean"])
+        for p in res
+        for b, a in pairs
+    )
+    even = res["even"]
+    first = pairs[0][0]["key"]
+    outage = even[first]["outage_refused"]["mean"]
+    during = "none" if outage >= 1 else f"only {_pct(1 - outage)}"
+    return [
+        "- **Only B4 (issuer controls) and a witnessed AgentIAM bound the money.** Every other"
+        " design's upstream trusts the PEP, so what it sends is unbounded whatever its books"
+        f" say. At the same share the two lose within {_pct(loss_gap)} of each other in the"
+        f" first hour and refuse honest demand within {_pct(refused_gap)}. The difference is"
+        " cost: B4 makes every request wait for the issuer,"
+        f" {even[first]['trips_per_pep_hour']['mean']:.0f} authorizations per PEP-hour here,"
+        f" and serves {during} of the requests made during a two-minute outage. No AgentIAM"
+        " request waits for the ledger, and its cost does not grow with the number of"
+        " payments (the rate sweep below)."
+    ]
 
 
 def _headline(results: dict[str, Any]) -> list[str]:
@@ -241,6 +366,8 @@ def _headline(results: dict[str, Any]) -> list[str]:
         f"{_pct(max(losses))} of it in the first hour: everything the honest PEPs had not"
         " spent or were not holding."
     )
+    if _issuer(results):
+        lines += _money_finding(results)
 
     for profile in res:
         static = res[profile]["b2"]
@@ -311,21 +438,61 @@ def _table(results: dict[str, Any], profile: str) -> list[str]:
     res = results["results"][profile]
     names = _design_names(results)
     rows = [
-        "| Design | Lost in the first hour | Honest demand refused"
+        "| Design | Lost in the first hour | Money it can send | Honest demand refused"
         " | Refused because of a 2-min outage"
         " | Ledger round trips per PEP-hour | Requests wait on the ledger |",
-        "|---|---|---|---|---|---|",
-        "| B0 no enforcement | unbounded: whatever the upstream will pay | 0% | 0% | 0 | no |",
+        "|---|---|---|---|---|---|---|",
+        "| B0 no enforcement | unbounded: whatever the upstream will pay | unbounded"
+        " | 0% | 0% | 0 | no |",
     ]
     for design in results["designs"]:
         key = design["key"]
         row = res[key]
         rows.append(
-            f"| {names[key]} | {_cell(row['loss_3600'])} | {_cell(row['refused'])}"
+            f"| {names[key]} | {_cell(row['loss_3600'])} | {MONEY[design['family']]}"
+            f" | {_cell(row['refused'])}"
             f" | {_cell(row['outage_refused'])} | {row['trips_per_pep_hour']['mean']:.0f}"
             f" | {'**yes**' if design['waits_on_ledger'] else 'no'} |"
         )
     return rows
+
+
+def _rates(results: dict[str, Any]) -> list[str]:
+    """The rate sweep: B4's authorizations against AgentIAM's round trips."""
+    sweep = results["parameters"]["rate_sweep"]
+    rows = results["rates"]
+    smallest = rows[-1]
+    ratio = smallest["issuer_trips"] / (smallest["agentiam_trips"] + smallest["witness_claims"])
+    lines = [
+        "## What bounding the money costs, as payments get smaller",
+        "",
+        f"B4 and AgentIAM at a {float(sweep['share']):.0%} share, no attack: "
+        f"{sweep['demand']:.0%} of the pool over {sweep['horizon_s'] / 3600:g} hour, the same "
+        "demand arriving in smaller payments. AgentIAM's figure is its PEPs' acquires and "
+        "releases; with a witness, add one claim per lease at the payee, counted separately. "
+        f"Means over {len(sweep['seeds'])} seeds.",
+        "",
+        "| Mean payment | Payments per PEP-hour | B4 authorizations per PEP-hour (each one a"
+        " request waiting) | AgentIAM round trips per PEP-hour (none on a request) | Witness"
+        " claims per PEP-hour (at most one per lease) | Refused, B4 / AgentIAM |",
+        "|---|---|---|---|---|---|",
+    ]
+    for row in rows:
+        lines.append(
+            f"| ৳{Decimal(row['mean_payment']):,.2f} | {row['payments']:,.0f}"
+            f" | {row['issuer_trips']:,.0f} | {row['agentiam_trips']:,.0f}"
+            f" | {row['witness_claims']:,.0f}"
+            f" | {_pct(row['issuer_refused'])} / {_pct(row['agentiam_refused'])} |"
+        )
+    lines += [
+        "",
+        f"At ৳{Decimal(smallest['mean_payment']):,.2f} a payment, B4 asks its issuer "
+        f"{ratio:,.0f} times as often as AgentIAM's PEPs and witness together ask the ledger, "
+        "and every one of B4's asks holds a request. AgentIAM's cost follows the lease's "
+        "lifetime, not the number of payments.",
+        "",
+    ]
+    return lines
 
 
 def _undetected(results: dict[str, Any], profile: str) -> list[str]:
@@ -355,7 +522,7 @@ def render(results: dict[str, Any]) -> str:
         "> `exposure.json`. Do not edit by hand. BC-05, ADR-089.",
         "",
         "Four PEPs share one pool. One of them is taken over: the attacker owns the process and",
-        "its database login. This compares what it can take under six designs, and what each",
+        "its database login. This compares what it can take under seven designs, and what each",
         "design costs the honest traffic for its answer. Each design is its allocation rule run",
         "as a model over the same seeded trace (`scripts/compromised_pep_model.py`).",
         "AgentIAM's rule in that model is checked against Postgres: every decision, grant and",
@@ -369,11 +536,14 @@ def render(results: dict[str, Any]) -> str:
         "(exposure-curve.svg)",
         "",
         "Lower-left is better on both axes. Each AgentIAM point is one `max_fraction`; the",
-        "baselines are one point each.",
+        "baselines are one point each. B4 at each share lands on AgentIAM's point at that",
+        "share (the second finding), so it is not drawn.",
         "",
     ]
     for profile in results["profiles"]:
         lines += [f"## {profile['text']}", "", *_table(results, profile["name"]), ""]
+    if results.get("rates"):
+        lines += _rates(results)
     lines += [
         "## Lost, by how long the attacker goes undetected (skewed demand)",
         "",
@@ -396,6 +566,12 @@ def render(results: dict[str, Any]) -> str:
         "  lasts as long as a lease.",
         "- **B2** is given pinning: a login draws only from its own slice. AgentIAM does not have",
         "  it (spec 11 §6).",
+        "- **B4** is what card issuers offer agents today (a virtual card per agent with a",
+        "  rolling spend limit; Stripe Issuing documents this): a card per PEP limited to the",
+        "  share per hour, under one cardholder limited to the pool. The issuer authorizes every",
+        "  payment and the payee asks it first, so B4 bounds the money. No stand-in processing:",
+        "  an unreachable issuer authorizes nothing. Real issuers' intervals are coarser (per",
+        "  authorization, daily, weekly and longer); B4 is given AgentIAM's hour.",
         "- **Every design runs its rule under the PEP's own database login (BC-01).** Without",
         "  that, each one loses everything, the ceiling included.",
         f"- **The attacker** takes over PEP 0 {params['attack_at_s'] / 3600:g} hours in and plays",
@@ -411,8 +587,12 @@ def render(results: dict[str, Any]) -> str:
         "- Latency. The model has none, so a refusal while a top-up is in flight is not counted;",
         "  `lease-sizing.md` measures that on the real path. B1's cost per request is",
         "  `comparative.md`'s.",
-        "- A compromised PEP's direct calls to its own upstream, which no design here bounds",
-        "  (spec 11 §4.3).",
+        "- A compromised PEP's direct calls to an upstream that trusts it. The loss column is",
+        "  what the rule lets its credentials move; the money column says which designs bound",
+        "  what reaches the payee as well (B4, and AgentIAM witnessed: spec 14,",
+        "  `compromised-pep.md`).",
+        "- Latency per authorization. B4's issuer round trip is a real card network's, hundreds",
+        "  of milliseconds; the model counts it, it does not time it.",
         "- Any real deployment's demand. The profiles are parameters, published above.",
         "",
         f"Python {results['python']}; the model is deterministic, so any host reproduces these "
@@ -648,7 +828,7 @@ def build_parser() -> argparse.ArgumentParser:
     """`--render-only`, or nothing to run the model."""
     parser = argparse.ArgumentParser(
         prog="run_exposure_benchmark",
-        description="What a compromised PEP takes under six designs (BC-05, ADR-089).",
+        description="What a compromised PEP takes under seven designs (BC-05, ADR-089).",
     )
     parser.add_argument(
         "--render-only",

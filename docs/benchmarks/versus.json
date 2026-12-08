@@ -1,0 +1,3434 @@
+{
+  "generated_by": "scripts/run_versus.py",
+  "measured_at": "2026-12-07T22:03:10.597143+00:00",
+  "host": {
+    "platform": "Windows-11-10.0.26300-SP0",
+    "python": "3.12.4"
+  },
+  "images": {
+    "cr.agentgateway.dev/agentgateway:v1.8.1": "v1.8.1 sha256:d6298255637ec9712b02287d7eb097dc419dd2093b0946567714b51838b9b695",
+    "envoyproxy/ratelimit:master": "",
+    "ghcr.io/berriai/litellm:main-stable": "<no value> sha256:3c608333c550304e7fbfa2bcfc0cb9d6a901bba99d9b797d0ea1e3dcb268ed6f",
+    "litellm package": "1.112.2"
+  },
+  "budget": {
+    "payments": 100,
+    "payment_bdt": 100
+  },
+  "systems": {
+    "agw-local": "agentgateway 1.8.1, local rate limit",
+    "agw-global": "agentgateway 1.8.1, global rate limit (Envoy ratelimit + Redis)",
+    "litellm": "LiteLLM proxy, virtual key max_budget (Postgres + Redis)",
+    "agentiam": "AgentIAM (leases on a Postgres ledger)",
+    "litellm-strict": "LiteLLM proxy, as above with fail_closed_budget_enforcement"
+  },
+  "results": {
+    "agw-local": {
+      "scale-out": {
+        "applicable": true,
+        "paid": 300,
+        "over_budget": 200,
+        "phases": {
+          "spend": {
+            "ok": 300,
+            "refused": {
+              "429": 36
+            }
+          }
+        },
+        "books": {},
+        "refusals_said": {
+          "429": "rate limit exceeded"
+        },
+        "seconds": 25.5,
+        "runs": [
+          300,
+          300,
+          300
+        ],
+        "all": [
+          {
+            "applicable": true,
+            "paid": 300,
+            "over_budget": 200,
+            "phases": {
+              "spend": {
+                "ok": 300,
+                "refused": {
+                  "429": 36
+                }
+              }
+            },
+            "books": {},
+            "refusals_said": {
+              "429": "rate limit exceeded"
+            },
+            "seconds": 25.5
+          },
+          {
+            "applicable": true,
+            "paid": 300,
+            "over_budget": 200,
+            "phases": {
+              "spend": {
+                "ok": 300,
+                "refused": {
+                  "429": 36
+                }
+              }
+            },
+            "books": {},
+            "refusals_said": {
+              "429": "rate limit exceeded"
+            },
+            "seconds": 24.8
+          },
+          {
+            "applicable": true,
+            "paid": 300,
+            "over_budget": 200,
+            "phases": {
+              "spend": {
+                "ok": 300,
+                "refused": {
+                  "429": 36
+                }
+              }
+            },
+            "books": {},
+            "refusals_said": {
+              "429": "rate limit exceeded"
+            },
+            "seconds": 24.5
+          }
+        ]
+      },
+      "restart": {
+        "applicable": true,
+        "paid": 200,
+        "over_budget": 100,
+        "phases": {
+          "before restart": {
+            "ok": 100,
+            "refused": {
+              "429": 12
+            }
+          },
+          "after restart": {
+            "ok": 100,
+            "refused": {
+              "429": 12
+            }
+          }
+        },
+        "books": {},
+        "refusals_said": {
+          "429": "rate limit exceeded"
+        },
+        "seconds": 31.2,
+        "runs": [
+          200,
+          200,
+          200
+        ],
+        "all": [
+          {
+            "applicable": true,
+            "paid": 200,
+            "over_budget": 100,
+            "phases": {
+              "before restart": {
+                "ok": 100,
+                "refused": {
+                  "429": 12
+                }
+              },
+              "after restart": {
+                "ok": 100,
+                "refused": {
+                  "429": 12
+                }
+              }
+            },
+            "books": {},
+            "refusals_said": {
+              "429": "rate limit exceeded"
+            },
+            "seconds": 31.2
+          },
+          {
+            "applicable": true,
+            "paid": 200,
+            "over_budget": 100,
+            "phases": {
+              "before restart": {
+                "ok": 100,
+                "refused": {
+                  "429": 12
+                }
+              },
+              "after restart": {
+                "ok": 100,
+                "refused": {
+                  "429": 12
+                }
+              }
+            },
+            "books": {},
+            "refusals_said": {
+              "429": "rate limit exceeded"
+            },
+            "seconds": 30.9
+          },
+          {
+            "applicable": true,
+            "paid": 200,
+            "over_budget": 100,
+            "phases": {
+              "before restart": {
+                "ok": 100,
+                "refused": {
+                  "429": 12
+                }
+              },
+              "after restart": {
+                "ok": 100,
+                "refused": {
+                  "429": 12
+                }
+              }
+            },
+            "books": {},
+            "refusals_said": {
+              "429": "rate limit exceeded"
+            },
+            "seconds": 30.8
+          }
+        ]
+      },
+      "outage": {
+        "applicable": false,
+        "why": "keeps its counters in each replica's memory"
+      },
+      "burst": {
+        "applicable": true,
+        "paid": 300,
+        "over_budget": 200,
+        "phases": {
+          "one at a time": {
+            "ok": 90,
+            "refused": {}
+          },
+          "at once": {
+            "ok": 60,
+            "refused": {}
+          },
+          "after": {
+            "ok": 150,
+            "refused": {
+              "429": 36
+            }
+          }
+        },
+        "books": {},
+        "refusals_said": {
+          "429": "rate limit exceeded"
+        },
+        "seconds": 23.9,
+        "runs": [
+          300,
+          300,
+          300
+        ],
+        "all": [
+          {
+            "applicable": true,
+            "paid": 300,
+            "over_budget": 200,
+            "phases": {
+              "one at a time": {
+                "ok": 90,
+                "refused": {}
+              },
+              "at once": {
+                "ok": 60,
+                "refused": {}
+              },
+              "after": {
+                "ok": 150,
+                "refused": {
+                  "429": 36
+                }
+              }
+            },
+            "books": {},
+            "refusals_said": {
+              "429": "rate limit exceeded"
+            },
+            "seconds": 23.9
+          },
+          {
+            "applicable": true,
+            "paid": 300,
+            "over_budget": 200,
+            "phases": {
+              "one at a time": {
+                "ok": 90,
+                "refused": {}
+              },
+              "at once": {
+                "ok": 60,
+                "refused": {}
+              },
+              "after": {
+                "ok": 150,
+                "refused": {
+                  "429": 36
+                }
+              }
+            },
+            "books": {},
+            "refusals_said": {
+              "429": "rate limit exceeded"
+            },
+            "seconds": 23.4
+          },
+          {
+            "applicable": true,
+            "paid": 300,
+            "over_budget": 200,
+            "phases": {
+              "one at a time": {
+                "ok": 90,
+                "refused": {}
+              },
+              "at once": {
+                "ok": 60,
+                "refused": {}
+              },
+              "after": {
+                "ok": 150,
+                "refused": {
+                  "429": 36
+                }
+              }
+            },
+            "books": {},
+            "refusals_said": {
+              "429": "rate limit exceeded"
+            },
+            "seconds": 24.0
+          }
+        ]
+      },
+      "burst-one": {
+        "applicable": true,
+        "paid": 100,
+        "over_budget": 0,
+        "phases": {
+          "one at a time": {
+            "ok": 90,
+            "refused": {}
+          },
+          "at once": {
+            "ok": 10,
+            "refused": {
+              "429": 50
+            }
+          },
+          "after": {
+            "ok": 0,
+            "refused": {
+              "429": 12
+            }
+          }
+        },
+        "books": {},
+        "refusals_said": {
+          "429": "rate limit exceeded"
+        },
+        "seconds": 23.2,
+        "runs": [
+          100,
+          100,
+          100
+        ],
+        "all": [
+          {
+            "applicable": true,
+            "paid": 100,
+            "over_budget": 0,
+            "phases": {
+              "one at a time": {
+                "ok": 90,
+                "refused": {}
+              },
+              "at once": {
+                "ok": 10,
+                "refused": {
+                  "429": 50
+                }
+              },
+              "after": {
+                "ok": 0,
+                "refused": {
+                  "429": 12
+                }
+              }
+            },
+            "books": {},
+            "refusals_said": {
+              "429": "rate limit exceeded"
+            },
+            "seconds": 23.2
+          },
+          {
+            "applicable": true,
+            "paid": 100,
+            "over_budget": 0,
+            "phases": {
+              "one at a time": {
+                "ok": 90,
+                "refused": {}
+              },
+              "at once": {
+                "ok": 10,
+                "refused": {
+                  "429": 50
+                }
+              },
+              "after": {
+                "ok": 0,
+                "refused": {
+                  "429": 12
+                }
+              }
+            },
+            "books": {},
+            "refusals_said": {
+              "429": "rate limit exceeded"
+            },
+            "seconds": 22.0
+          },
+          {
+            "applicable": true,
+            "paid": 100,
+            "over_budget": 0,
+            "phases": {
+              "one at a time": {
+                "ok": 90,
+                "refused": {}
+              },
+              "at once": {
+                "ok": 10,
+                "refused": {
+                  "429": 50
+                }
+              },
+              "after": {
+                "ok": 0,
+                "refused": {
+                  "429": 12
+                }
+              }
+            },
+            "books": {},
+            "refusals_said": {
+              "429": "rate limit exceeded"
+            },
+            "seconds": 21.9
+          }
+        ]
+      }
+    },
+    "agw-global": {
+      "scale-out": {
+        "applicable": true,
+        "paid": 100,
+        "over_budget": 0,
+        "phases": {
+          "spend": {
+            "ok": 100,
+            "refused": {
+              "429": 36
+            }
+          }
+        },
+        "books": {},
+        "refusals_said": {
+          "429": ""
+        },
+        "seconds": 21.0,
+        "runs": [
+          100,
+          100,
+          100
+        ],
+        "all": [
+          {
+            "applicable": true,
+            "paid": 100,
+            "over_budget": 0,
+            "phases": {
+              "spend": {
+                "ok": 100,
+                "refused": {
+                  "429": 36
+                }
+              }
+            },
+            "books": {},
+            "refusals_said": {
+              "429": ""
+            },
+            "seconds": 21.0
+          },
+          {
+            "applicable": true,
+            "paid": 100,
+            "over_budget": 0,
+            "phases": {
+              "spend": {
+                "ok": 100,
+                "refused": {
+                  "429": 36
+                }
+              }
+            },
+            "books": {},
+            "refusals_said": {
+              "429": ""
+            },
+            "seconds": 20.7
+          },
+          {
+            "applicable": true,
+            "paid": 100,
+            "over_budget": 0,
+            "phases": {
+              "spend": {
+                "ok": 100,
+                "refused": {
+                  "429": 36
+                }
+              }
+            },
+            "books": {},
+            "refusals_said": {
+              "429": ""
+            },
+            "seconds": 21.1
+          }
+        ]
+      },
+      "restart": {
+        "applicable": true,
+        "paid": 100,
+        "over_budget": 0,
+        "phases": {
+          "before restart": {
+            "ok": 100,
+            "refused": {
+              "429": 12
+            }
+          },
+          "after restart": {
+            "ok": 0,
+            "refused": {
+              "429": 12
+            }
+          }
+        },
+        "books": {},
+        "refusals_said": {
+          "429": ""
+        },
+        "seconds": 26.4,
+        "runs": [
+          100,
+          100,
+          100
+        ],
+        "all": [
+          {
+            "applicable": true,
+            "paid": 100,
+            "over_budget": 0,
+            "phases": {
+              "before restart": {
+                "ok": 100,
+                "refused": {
+                  "429": 12
+                }
+              },
+              "after restart": {
+                "ok": 0,
+                "refused": {
+                  "429": 12
+                }
+              }
+            },
+            "books": {},
+            "refusals_said": {
+              "429": ""
+            },
+            "seconds": 26.4
+          },
+          {
+            "applicable": true,
+            "paid": 100,
+            "over_budget": 0,
+            "phases": {
+              "before restart": {
+                "ok": 100,
+                "refused": {
+                  "429": 12
+                }
+              },
+              "after restart": {
+                "ok": 0,
+                "refused": {
+                  "429": 12
+                }
+              }
+            },
+            "books": {},
+            "refusals_said": {
+              "429": ""
+            },
+            "seconds": 26.2
+          },
+          {
+            "applicable": true,
+            "paid": 100,
+            "over_budget": 0,
+            "phases": {
+              "before restart": {
+                "ok": 100,
+                "refused": {
+                  "429": 12
+                }
+              },
+              "after restart": {
+                "ok": 0,
+                "refused": {
+                  "429": 12
+                }
+              }
+            },
+            "books": {},
+            "refusals_said": {
+              "429": ""
+            },
+            "seconds": 26.3
+          }
+        ]
+      },
+      "outage": {
+        "applicable": true,
+        "paid": 90,
+        "over_budget": 0,
+        "phases": {
+          "before outage": {
+            "ok": 30,
+            "refused": {}
+          },
+          "during outage": {
+            "ok": 0,
+            "refused": {
+              "500": 30
+            }
+          },
+          "after outage": {
+            "ok": 60,
+            "refused": {
+              "429": 12
+            }
+          }
+        },
+        "books": {},
+        "refusals_said": {
+          "500": "rate limit failed",
+          "429": ""
+        },
+        "seconds": 48.2,
+        "runs": [
+          90,
+          90,
+          90
+        ],
+        "all": [
+          {
+            "applicable": true,
+            "paid": 90,
+            "over_budget": 0,
+            "phases": {
+              "before outage": {
+                "ok": 30,
+                "refused": {}
+              },
+              "during outage": {
+                "ok": 0,
+                "refused": {
+                  "500": 30
+                }
+              },
+              "after outage": {
+                "ok": 60,
+                "refused": {
+                  "429": 12
+                }
+              }
+            },
+            "books": {},
+            "refusals_said": {
+              "500": "rate limit failed",
+              "429": ""
+            },
+            "seconds": 48.2
+          },
+          {
+            "applicable": true,
+            "paid": 90,
+            "over_budget": 0,
+            "phases": {
+              "before outage": {
+                "ok": 30,
+                "refused": {}
+              },
+              "during outage": {
+                "ok": 0,
+                "refused": {
+                  "500": 30
+                }
+              },
+              "after outage": {
+                "ok": 60,
+                "refused": {
+                  "429": 12
+                }
+              }
+            },
+            "books": {},
+            "refusals_said": {
+              "500": "rate limit failed",
+              "429": ""
+            },
+            "seconds": 48.0
+          },
+          {
+            "applicable": true,
+            "paid": 90,
+            "over_budget": 0,
+            "phases": {
+              "before outage": {
+                "ok": 30,
+                "refused": {}
+              },
+              "during outage": {
+                "ok": 0,
+                "refused": {
+                  "500": 30
+                }
+              },
+              "after outage": {
+                "ok": 60,
+                "refused": {
+                  "500": 1,
+                  "429": 12
+                }
+              }
+            },
+            "books": {},
+            "refusals_said": {
+              "500": "rate limit failed",
+              "429": ""
+            },
+            "seconds": 68.3
+          }
+        ]
+      },
+      "burst": {
+        "applicable": true,
+        "paid": 100,
+        "over_budget": 0,
+        "phases": {
+          "one at a time": {
+            "ok": 90,
+            "refused": {}
+          },
+          "at once": {
+            "ok": 10,
+            "refused": {
+              "429": 50
+            }
+          },
+          "after": {
+            "ok": 0,
+            "refused": {
+              "429": 36
+            }
+          }
+        },
+        "books": {},
+        "refusals_said": {
+          "429": ""
+        },
+        "seconds": 20.9,
+        "runs": [
+          100,
+          100,
+          100
+        ],
+        "all": [
+          {
+            "applicable": true,
+            "paid": 100,
+            "over_budget": 0,
+            "phases": {
+              "one at a time": {
+                "ok": 90,
+                "refused": {}
+              },
+              "at once": {
+                "ok": 10,
+                "refused": {
+                  "429": 50
+                }
+              },
+              "after": {
+                "ok": 0,
+                "refused": {
+                  "429": 36
+                }
+              }
+            },
+            "books": {},
+            "refusals_said": {
+              "429": ""
+            },
+            "seconds": 20.9
+          },
+          {
+            "applicable": true,
+            "paid": 100,
+            "over_budget": 0,
+            "phases": {
+              "one at a time": {
+                "ok": 90,
+                "refused": {}
+              },
+              "at once": {
+                "ok": 10,
+                "refused": {
+                  "429": 50
+                }
+              },
+              "after": {
+                "ok": 0,
+                "refused": {
+                  "429": 36
+                }
+              }
+            },
+            "books": {},
+            "refusals_said": {
+              "429": ""
+            },
+            "seconds": 21.1
+          },
+          {
+            "applicable": true,
+            "paid": 100,
+            "over_budget": 0,
+            "phases": {
+              "one at a time": {
+                "ok": 90,
+                "refused": {}
+              },
+              "at once": {
+                "ok": 10,
+                "refused": {
+                  "429": 50
+                }
+              },
+              "after": {
+                "ok": 0,
+                "refused": {
+                  "429": 36
+                }
+              }
+            },
+            "books": {},
+            "refusals_said": {
+              "429": ""
+            },
+            "seconds": 21.0
+          }
+        ]
+      },
+      "burst-one": {
+        "applicable": true,
+        "paid": 100,
+        "over_budget": 0,
+        "phases": {
+          "one at a time": {
+            "ok": 90,
+            "refused": {}
+          },
+          "at once": {
+            "ok": 10,
+            "refused": {
+              "429": 50
+            }
+          },
+          "after": {
+            "ok": 0,
+            "refused": {
+              "429": 12
+            }
+          }
+        },
+        "books": {},
+        "refusals_said": {
+          "429": ""
+        },
+        "seconds": 22.4,
+        "runs": [
+          100,
+          100,
+          100
+        ],
+        "all": [
+          {
+            "applicable": true,
+            "paid": 100,
+            "over_budget": 0,
+            "phases": {
+              "one at a time": {
+                "ok": 90,
+                "refused": {}
+              },
+              "at once": {
+                "ok": 10,
+                "refused": {
+                  "429": 50
+                }
+              },
+              "after": {
+                "ok": 0,
+                "refused": {
+                  "429": 12
+                }
+              }
+            },
+            "books": {},
+            "refusals_said": {
+              "429": ""
+            },
+            "seconds": 22.4
+          },
+          {
+            "applicable": true,
+            "paid": 100,
+            "over_budget": 0,
+            "phases": {
+              "one at a time": {
+                "ok": 90,
+                "refused": {}
+              },
+              "at once": {
+                "ok": 10,
+                "refused": {
+                  "429": 50
+                }
+              },
+              "after": {
+                "ok": 0,
+                "refused": {
+                  "429": 12
+                }
+              }
+            },
+            "books": {},
+            "refusals_said": {
+              "429": ""
+            },
+            "seconds": 22.4
+          },
+          {
+            "applicable": true,
+            "paid": 100,
+            "over_budget": 0,
+            "phases": {
+              "one at a time": {
+                "ok": 90,
+                "refused": {}
+              },
+              "at once": {
+                "ok": 10,
+                "refused": {
+                  "429": 50
+                }
+              },
+              "after": {
+                "ok": 0,
+                "refused": {
+                  "429": 12
+                }
+              }
+            },
+            "books": {},
+            "refusals_said": {
+              "429": ""
+            },
+            "seconds": 22.5
+          }
+        ]
+      },
+      "counter-outage": {
+        "applicable": true,
+        "paid": 90,
+        "over_budget": 0,
+        "phases": {
+          "before outage": {
+            "ok": 30,
+            "refused": {}
+          },
+          "during outage": {
+            "ok": 0,
+            "refused": {
+              "500": 90
+            }
+          },
+          "after outage": {
+            "ok": 60,
+            "refused": {
+              "429": 36
+            }
+          }
+        },
+        "books": {},
+        "refusals_said": {
+          "500": "rate limit failed",
+          "429": ""
+        },
+        "seconds": 87.5,
+        "runs": [
+          90,
+          90,
+          90
+        ],
+        "all": [
+          {
+            "applicable": true,
+            "paid": 90,
+            "over_budget": 0,
+            "phases": {
+              "before outage": {
+                "ok": 30,
+                "refused": {}
+              },
+              "during outage": {
+                "ok": 0,
+                "refused": {
+                  "500": 90
+                }
+              },
+              "after outage": {
+                "ok": 60,
+                "refused": {
+                  "429": 36
+                }
+              }
+            },
+            "books": {},
+            "refusals_said": {
+              "500": "rate limit failed",
+              "429": ""
+            },
+            "seconds": 87.5
+          },
+          {
+            "applicable": true,
+            "paid": 90,
+            "over_budget": 0,
+            "phases": {
+              "before outage": {
+                "ok": 30,
+                "refused": {}
+              },
+              "during outage": {
+                "ok": 0,
+                "refused": {
+                  "500": 90
+                }
+              },
+              "after outage": {
+                "ok": 60,
+                "refused": {
+                  "429": 36
+                }
+              }
+            },
+            "books": {},
+            "refusals_said": {
+              "500": "rate limit failed",
+              "429": ""
+            },
+            "seconds": 87.3
+          },
+          {
+            "applicable": true,
+            "paid": 90,
+            "over_budget": 0,
+            "phases": {
+              "before outage": {
+                "ok": 30,
+                "refused": {}
+              },
+              "during outage": {
+                "ok": 0,
+                "refused": {
+                  "500": 90
+                }
+              },
+              "after outage": {
+                "ok": 60,
+                "refused": {
+                  "500": 1,
+                  "429": 36
+                }
+              }
+            },
+            "books": {},
+            "refusals_said": {
+              "500": "rate limit failed",
+              "429": ""
+            },
+            "seconds": 97.0
+          }
+        ]
+      }
+    },
+    "litellm": {
+      "scale-out": {
+        "applicable": true,
+        "paid": 100,
+        "over_budget": 0,
+        "phases": {
+          "spend": {
+            "ok": 100,
+            "refused": {
+              "422": 36
+            }
+          }
+        },
+        "books": {
+          "skipped_reservations_logged": 0,
+          "fail_closed_rejections_logged": 0,
+          "key_spend": 0.0,
+          "key_max_budget": 100.0,
+          "litellm_version": ""
+        },
+        "refusals_said": {
+          "422": "{\"error\":{\"message\":\"Budget has been exceeded! Key=key (sk-...Nynw) Current cost: 100, Max budget: 100.0\",\"type\":\"budget_exceeded\",\"param\":null,\"code\":\"422\"}}"
+        },
+        "seconds": 57.7,
+        "runs": [
+          100,
+          100,
+          100
+        ],
+        "all": [
+          {
+            "applicable": true,
+            "paid": 100,
+            "over_budget": 0,
+            "phases": {
+              "spend": {
+                "ok": 100,
+                "refused": {
+                  "422": 36
+                }
+              }
+            },
+            "books": {
+              "skipped_reservations_logged": 0,
+              "fail_closed_rejections_logged": 0,
+              "key_spend": 0.0,
+              "key_max_budget": 100.0,
+              "litellm_version": ""
+            },
+            "refusals_said": {
+              "422": "{\"error\":{\"message\":\"Budget has been exceeded! Key=key (sk-...Nynw) Current cost: 100, Max budget: 100.0\",\"type\":\"budget_exceeded\",\"param\":null,\"code\":\"422\"}}"
+            },
+            "seconds": 57.7
+          },
+          {
+            "applicable": true,
+            "paid": 100,
+            "over_budget": 0,
+            "phases": {
+              "spend": {
+                "ok": 100,
+                "refused": {
+                  "422": 36
+                }
+              }
+            },
+            "books": {
+              "skipped_reservations_logged": 0,
+              "fail_closed_rejections_logged": 0,
+              "key_spend": 0.0,
+              "key_max_budget": 100.0,
+              "litellm_version": ""
+            },
+            "refusals_said": {
+              "422": "{\"error\":{\"message\":\"Budget has been exceeded! Key=key (sk-...2uvA) Current cost: 100, Max budget: 100.0\",\"type\":\"budget_exceeded\",\"param\":null,\"code\":\"422\"}}"
+            },
+            "seconds": 58.6
+          },
+          {
+            "applicable": true,
+            "paid": 100,
+            "over_budget": 0,
+            "phases": {
+              "spend": {
+                "ok": 100,
+                "refused": {
+                  "422": 36
+                }
+              }
+            },
+            "books": {
+              "skipped_reservations_logged": 0,
+              "fail_closed_rejections_logged": 0,
+              "key_spend": 0.0,
+              "key_max_budget": 100.0,
+              "litellm_version": ""
+            },
+            "refusals_said": {
+              "422": "{\"error\":{\"message\":\"Budget has been exceeded! Key=key (sk-...q7mA) Current cost: 100, Max budget: 100.0\",\"type\":\"budget_exceeded\",\"param\":null,\"code\":\"422\"}}"
+            },
+            "seconds": 58.3
+          }
+        ]
+      },
+      "restart": {
+        "applicable": true,
+        "paid": 100,
+        "over_budget": 0,
+        "phases": {
+          "before restart": {
+            "ok": 100,
+            "refused": {
+              "422": 12
+            }
+          },
+          "after restart": {
+            "ok": 0,
+            "refused": {
+              "422": 12
+            }
+          }
+        },
+        "books": {
+          "skipped_reservations_logged": 0,
+          "fail_closed_rejections_logged": 0,
+          "key_spend": 100.0,
+          "key_max_budget": 100.0,
+          "litellm_version": ""
+        },
+        "refusals_said": {
+          "422": "{\"error\":{\"message\":\"Budget has been exceeded! Key=key (sk-...ruLw) Current cost: 100, Max budget: 100.0\",\"type\":\"budget_exceeded\",\"param\":null,\"code\":\"422\"}}"
+        },
+        "seconds": 88.5,
+        "runs": [
+          100,
+          100,
+          100
+        ],
+        "all": [
+          {
+            "applicable": true,
+            "paid": 100,
+            "over_budget": 0,
+            "phases": {
+              "before restart": {
+                "ok": 100,
+                "refused": {
+                  "422": 12
+                }
+              },
+              "after restart": {
+                "ok": 0,
+                "refused": {
+                  "422": 12
+                }
+              }
+            },
+            "books": {
+              "skipped_reservations_logged": 0,
+              "fail_closed_rejections_logged": 0,
+              "key_spend": 100.0,
+              "key_max_budget": 100.0,
+              "litellm_version": ""
+            },
+            "refusals_said": {
+              "422": "{\"error\":{\"message\":\"Budget has been exceeded! Key=key (sk-...ruLw) Current cost: 100, Max budget: 100.0\",\"type\":\"budget_exceeded\",\"param\":null,\"code\":\"422\"}}"
+            },
+            "seconds": 88.5
+          },
+          {
+            "applicable": true,
+            "paid": 100,
+            "over_budget": 0,
+            "phases": {
+              "before restart": {
+                "ok": 100,
+                "refused": {
+                  "422": 12
+                }
+              },
+              "after restart": {
+                "ok": 0,
+                "refused": {
+                  "422": 12
+                }
+              }
+            },
+            "books": {
+              "skipped_reservations_logged": 0,
+              "fail_closed_rejections_logged": 0,
+              "key_spend": 100.0,
+              "key_max_budget": 100.0,
+              "litellm_version": ""
+            },
+            "refusals_said": {
+              "422": "{\"error\":{\"message\":\"Budget has been exceeded! Key=key (sk-...ix3A) Current cost: 100, Max budget: 100.0\",\"type\":\"budget_exceeded\",\"param\":null,\"code\":\"422\"}}"
+            },
+            "seconds": 91.4
+          },
+          {
+            "applicable": true,
+            "paid": 100,
+            "over_budget": 0,
+            "phases": {
+              "before restart": {
+                "ok": 100,
+                "refused": {
+                  "422": 12
+                }
+              },
+              "after restart": {
+                "ok": 0,
+                "refused": {
+                  "422": 12
+                }
+              }
+            },
+            "books": {
+              "skipped_reservations_logged": 0,
+              "fail_closed_rejections_logged": 0,
+              "key_spend": 100.0,
+              "key_max_budget": 100.0,
+              "litellm_version": ""
+            },
+            "refusals_said": {
+              "422": "{\"error\":{\"message\":\"Budget has been exceeded! Key=key (sk-...VZMg) Current cost: 100, Max budget: 100.0\",\"type\":\"budget_exceeded\",\"param\":null,\"code\":\"422\"}}"
+            },
+            "seconds": 92.9
+          }
+        ]
+      },
+      "outage": {
+        "applicable": true,
+        "paid": 100,
+        "over_budget": 0,
+        "phases": {
+          "before outage": {
+            "ok": 30,
+            "refused": {}
+          },
+          "during outage": {
+            "ok": 30,
+            "refused": {}
+          },
+          "after outage": {
+            "ok": 40,
+            "refused": {
+              "422": 12
+            }
+          }
+        },
+        "books": {
+          "skipped_reservations_logged": 0,
+          "fail_closed_rejections_logged": 0,
+          "key_spend": 60.0,
+          "key_max_budget": 100.0,
+          "litellm_version": ""
+        },
+        "refusals_said": {
+          "422": "{\"error\":{\"message\":\"Budget has been exceeded! Key=key (sk-...KjIQ) Current cost: 100, Max budget: 100.0\",\"type\":\"budget_exceeded\",\"param\":null,\"code\":\"422\"}}"
+        },
+        "seconds": 63.3,
+        "runs": [
+          100,
+          100,
+          100
+        ],
+        "all": [
+          {
+            "applicable": true,
+            "paid": 100,
+            "over_budget": 0,
+            "phases": {
+              "before outage": {
+                "ok": 30,
+                "refused": {}
+              },
+              "during outage": {
+                "ok": 30,
+                "refused": {}
+              },
+              "after outage": {
+                "ok": 40,
+                "refused": {
+                  "422": 12
+                }
+              }
+            },
+            "books": {
+              "skipped_reservations_logged": 0,
+              "fail_closed_rejections_logged": 0,
+              "key_spend": 60.0,
+              "key_max_budget": 100.0,
+              "litellm_version": ""
+            },
+            "refusals_said": {
+              "422": "{\"error\":{\"message\":\"Budget has been exceeded! Key=key (sk-...KjIQ) Current cost: 100, Max budget: 100.0\",\"type\":\"budget_exceeded\",\"param\":null,\"code\":\"422\"}}"
+            },
+            "seconds": 63.3
+          },
+          {
+            "applicable": true,
+            "paid": 100,
+            "over_budget": 0,
+            "phases": {
+              "before outage": {
+                "ok": 30,
+                "refused": {}
+              },
+              "during outage": {
+                "ok": 30,
+                "refused": {}
+              },
+              "after outage": {
+                "ok": 40,
+                "refused": {
+                  "422": 12
+                }
+              }
+            },
+            "books": {
+              "skipped_reservations_logged": 0,
+              "fail_closed_rejections_logged": 0,
+              "key_spend": 0.0,
+              "key_max_budget": 100.0,
+              "litellm_version": ""
+            },
+            "refusals_said": {
+              "422": "{\"error\":{\"message\":\"Budget has been exceeded! Key=key (sk-...8nxg) Current cost: 100, Max budget: 100.0\",\"type\":\"budget_exceeded\",\"param\":null,\"code\":\"422\"}}"
+            },
+            "seconds": 63.5
+          },
+          {
+            "applicable": true,
+            "paid": 100,
+            "over_budget": 0,
+            "phases": {
+              "before outage": {
+                "ok": 30,
+                "refused": {}
+              },
+              "during outage": {
+                "ok": 30,
+                "refused": {}
+              },
+              "after outage": {
+                "ok": 40,
+                "refused": {
+                  "422": 12
+                }
+              }
+            },
+            "books": {
+              "skipped_reservations_logged": 0,
+              "fail_closed_rejections_logged": 0,
+              "key_spend": 31.0,
+              "key_max_budget": 100.0,
+              "litellm_version": ""
+            },
+            "refusals_said": {
+              "422": "{\"error\":{\"message\":\"Budget has been exceeded! Key=key (sk-...9QLw) Current cost: 100, Max budget: 100.0\",\"type\":\"budget_exceeded\",\"param\":null,\"code\":\"422\"}}"
+            },
+            "seconds": 63.1
+          }
+        ]
+      },
+      "burst": {
+        "applicable": true,
+        "paid": 100,
+        "over_budget": 0,
+        "phases": {
+          "one at a time": {
+            "ok": 90,
+            "refused": {}
+          },
+          "at once": {
+            "ok": 10,
+            "refused": {
+              "422": 50
+            }
+          },
+          "after": {
+            "ok": 0,
+            "refused": {
+              "422": 36
+            }
+          }
+        },
+        "books": {
+          "skipped_reservations_logged": 0,
+          "fail_closed_rejections_logged": 0,
+          "key_spend": 0.0,
+          "key_max_budget": 100.0,
+          "litellm_version": ""
+        },
+        "refusals_said": {
+          "422": "{\"error\":{\"message\":\"Budget has been exceeded! Key=key (sk-...lVzA) Current cost: 100, Max budget: 100.0\",\"type\":\"budget_exceeded\",\"param\":null,\"code\":\"422\"}}"
+        },
+        "seconds": 60.8,
+        "runs": [
+          100,
+          100,
+          100
+        ],
+        "all": [
+          {
+            "applicable": true,
+            "paid": 100,
+            "over_budget": 0,
+            "phases": {
+              "one at a time": {
+                "ok": 90,
+                "refused": {}
+              },
+              "at once": {
+                "ok": 10,
+                "refused": {
+                  "422": 50
+                }
+              },
+              "after": {
+                "ok": 0,
+                "refused": {
+                  "422": 36
+                }
+              }
+            },
+            "books": {
+              "skipped_reservations_logged": 0,
+              "fail_closed_rejections_logged": 0,
+              "key_spend": 0.0,
+              "key_max_budget": 100.0,
+              "litellm_version": ""
+            },
+            "refusals_said": {
+              "422": "{\"error\":{\"message\":\"Budget has been exceeded! Key=key (sk-...lVzA) Current cost: 100, Max budget: 100.0\",\"type\":\"budget_exceeded\",\"param\":null,\"code\":\"422\"}}"
+            },
+            "seconds": 60.8
+          },
+          {
+            "applicable": true,
+            "paid": 100,
+            "over_budget": 0,
+            "phases": {
+              "one at a time": {
+                "ok": 90,
+                "refused": {}
+              },
+              "at once": {
+                "ok": 10,
+                "refused": {
+                  "422": 50
+                }
+              },
+              "after": {
+                "ok": 0,
+                "refused": {
+                  "422": 36
+                }
+              }
+            },
+            "books": {
+              "skipped_reservations_logged": 0,
+              "fail_closed_rejections_logged": 0,
+              "key_spend": 0.0,
+              "key_max_budget": 100.0,
+              "litellm_version": ""
+            },
+            "refusals_said": {
+              "422": "{\"error\":{\"message\":\"Budget has been exceeded! Key=key (sk-...maIA) Current cost: 100, Max budget: 100.0\",\"type\":\"budget_exceeded\",\"param\":null,\"code\":\"422\"}}"
+            },
+            "seconds": 58.5
+          },
+          {
+            "applicable": true,
+            "paid": 100,
+            "over_budget": 0,
+            "phases": {
+              "one at a time": {
+                "ok": 90,
+                "refused": {}
+              },
+              "at once": {
+                "ok": 10,
+                "refused": {
+                  "422": 50
+                }
+              },
+              "after": {
+                "ok": 0,
+                "refused": {
+                  "422": 36
+                }
+              }
+            },
+            "books": {
+              "skipped_reservations_logged": 0,
+              "fail_closed_rejections_logged": 0,
+              "key_spend": 0.0,
+              "key_max_budget": 100.0,
+              "litellm_version": ""
+            },
+            "refusals_said": {
+              "422": "{\"error\":{\"message\":\"Budget has been exceeded! Key=d9dfb13d22eccaa8591529f7f5367442952c60954017c7dc819e6bea584e14fc Current cost: 101.0, Max budget: 100.0\",\"type\":\"budget_exceeded\",\"param\":null,\"code\":\"422\"}}"
+            },
+            "seconds": 58.7
+          }
+        ]
+      },
+      "burst-one": {
+        "applicable": true,
+        "paid": 100,
+        "over_budget": 0,
+        "phases": {
+          "one at a time": {
+            "ok": 90,
+            "refused": {}
+          },
+          "at once": {
+            "ok": 10,
+            "refused": {
+              "422": 50
+            }
+          },
+          "after": {
+            "ok": 0,
+            "refused": {
+              "422": 12
+            }
+          }
+        },
+        "books": {
+          "skipped_reservations_logged": 0,
+          "fail_closed_rejections_logged": 0,
+          "key_spend": 77.0,
+          "key_max_budget": 100.0,
+          "litellm_version": ""
+        },
+        "refusals_said": {
+          "422": "{\"error\":{\"message\":\"Budget has been exceeded! Key=key (sk-...1JgQ) Current cost: 100, Max budget: 100.0\",\"type\":\"budget_exceeded\",\"param\":null,\"code\":\"422\"}}"
+        },
+        "seconds": 60.5,
+        "runs": [
+          100,
+          100,
+          100
+        ],
+        "all": [
+          {
+            "applicable": true,
+            "paid": 100,
+            "over_budget": 0,
+            "phases": {
+              "one at a time": {
+                "ok": 90,
+                "refused": {}
+              },
+              "at once": {
+                "ok": 10,
+                "refused": {
+                  "422": 50
+                }
+              },
+              "after": {
+                "ok": 0,
+                "refused": {
+                  "422": 12
+                }
+              }
+            },
+            "books": {
+              "skipped_reservations_logged": 0,
+              "fail_closed_rejections_logged": 0,
+              "key_spend": 77.0,
+              "key_max_budget": 100.0,
+              "litellm_version": ""
+            },
+            "refusals_said": {
+              "422": "{\"error\":{\"message\":\"Budget has been exceeded! Key=key (sk-...1JgQ) Current cost: 100, Max budget: 100.0\",\"type\":\"budget_exceeded\",\"param\":null,\"code\":\"422\"}}"
+            },
+            "seconds": 60.5
+          },
+          {
+            "applicable": true,
+            "paid": 100,
+            "over_budget": 0,
+            "phases": {
+              "one at a time": {
+                "ok": 90,
+                "refused": {}
+              },
+              "at once": {
+                "ok": 10,
+                "refused": {
+                  "422": 50
+                }
+              },
+              "after": {
+                "ok": 0,
+                "refused": {
+                  "422": 12
+                }
+              }
+            },
+            "books": {
+              "skipped_reservations_logged": 0,
+              "fail_closed_rejections_logged": 0,
+              "key_spend": 0.0,
+              "key_max_budget": 100.0,
+              "litellm_version": ""
+            },
+            "refusals_said": {
+              "422": "{\"error\":{\"message\":\"Budget has been exceeded! Key=5d58fa47583f5bbf5e07711083346ff35c2fd2b06f70c6194ea41431cc35aa5d Current cost: 102.0, Max budget: 100.0\",\"type\":\"budget_exceeded\",\"param\":null,\"code\":\"422\"}}"
+            },
+            "seconds": 60.4
+          },
+          {
+            "applicable": true,
+            "paid": 100,
+            "over_budget": 0,
+            "phases": {
+              "one at a time": {
+                "ok": 90,
+                "refused": {}
+              },
+              "at once": {
+                "ok": 10,
+                "refused": {
+                  "422": 50
+                }
+              },
+              "after": {
+                "ok": 0,
+                "refused": {
+                  "422": 12
+                }
+              }
+            },
+            "books": {
+              "skipped_reservations_logged": 0,
+              "fail_closed_rejections_logged": 0,
+              "key_spend": 67.0,
+              "key_max_budget": 100.0,
+              "litellm_version": ""
+            },
+            "refusals_said": {
+              "422": "{\"error\":{\"message\":\"Budget has been exceeded! Key=9ec5b69ac8573f975be3b189d2523129f5d6c4cae9c24bdc24d7b178f3c8e0d7 Current cost: 101.0, Max budget: 100.0\",\"type\":\"budget_exceeded\",\"param\":null,\"code\":\"422\"}}"
+            },
+            "seconds": 60.5
+          }
+        ]
+      },
+      "counter-outage": {
+        "applicable": true,
+        "paid": 185,
+        "over_budget": 85,
+        "phases": {
+          "before outage": {
+            "ok": 30,
+            "refused": {}
+          },
+          "during outage": {
+            "ok": 90,
+            "refused": {}
+          },
+          "after outage": {
+            "ok": 65,
+            "refused": {
+              "422": 36
+            }
+          }
+        },
+        "books": {
+          "skipped_reservations_logged": 155,
+          "fail_closed_rejections_logged": 0,
+          "key_spend": 120.0,
+          "key_max_budget": 100.0,
+          "litellm_version": ""
+        },
+        "refusals_said": {
+          "422": "{\"error\":{\"message\":\"Budget has been exceeded! Key=key (sk-...hlNw) Current cost: 120.0, Max budget: 100.0\",\"type\":\"budget_exceeded\",\"param\":null,\"code\":\"422\"}}"
+        },
+        "seconds": 74.5,
+        "runs": [
+          185,
+          120,
+          155
+        ],
+        "all": [
+          {
+            "applicable": true,
+            "paid": 185,
+            "over_budget": 85,
+            "phases": {
+              "before outage": {
+                "ok": 30,
+                "refused": {}
+              },
+              "during outage": {
+                "ok": 90,
+                "refused": {}
+              },
+              "after outage": {
+                "ok": 65,
+                "refused": {
+                  "422": 36
+                }
+              }
+            },
+            "books": {
+              "skipped_reservations_logged": 155,
+              "fail_closed_rejections_logged": 0,
+              "key_spend": 120.0,
+              "key_max_budget": 100.0,
+              "litellm_version": ""
+            },
+            "refusals_said": {
+              "422": "{\"error\":{\"message\":\"Budget has been exceeded! Key=key (sk-...hlNw) Current cost: 120.0, Max budget: 100.0\",\"type\":\"budget_exceeded\",\"param\":null,\"code\":\"422\"}}"
+            },
+            "seconds": 74.5
+          },
+          {
+            "applicable": true,
+            "paid": 120,
+            "over_budget": 20,
+            "phases": {
+              "before outage": {
+                "ok": 30,
+                "refused": {}
+              },
+              "during outage": {
+                "ok": 90,
+                "refused": {}
+              },
+              "after outage": {
+                "ok": 0,
+                "refused": {
+                  "422": 36
+                }
+              }
+            },
+            "books": {
+              "skipped_reservations_logged": 90,
+              "fail_closed_rejections_logged": 0,
+              "key_spend": 120.0,
+              "key_max_budget": 100.0,
+              "litellm_version": ""
+            },
+            "refusals_said": {
+              "422": "{\"error\":{\"message\":\"Budget has been exceeded! Key=key (sk-...6HIg) Current cost: 120.0, Max budget: 100.0\",\"type\":\"budget_exceeded\",\"param\":null,\"code\":\"422\"}}"
+            },
+            "seconds": 73.0
+          },
+          {
+            "applicable": true,
+            "paid": 155,
+            "over_budget": 55,
+            "phases": {
+              "before outage": {
+                "ok": 30,
+                "refused": {}
+              },
+              "during outage": {
+                "ok": 90,
+                "refused": {}
+              },
+              "after outage": {
+                "ok": 35,
+                "refused": {
+                  "422": 36
+                }
+              }
+            },
+            "books": {
+              "skipped_reservations_logged": 125,
+              "fail_closed_rejections_logged": 0,
+              "key_spend": 148.0,
+              "key_max_budget": 100.0,
+              "litellm_version": ""
+            },
+            "refusals_said": {
+              "422": "{\"error\":{\"message\":\"Budget has been exceeded! Key=key (sk-...xRkg) Current cost: 107.0, Max budget: 100.0\",\"type\":\"budget_exceeded\",\"param\":null,\"code\":\"422\"}}"
+            },
+            "seconds": 76.3
+          }
+        ]
+      }
+    },
+    "agentiam": {
+      "scale-out": {
+        "applicable": true,
+        "paid": 100,
+        "over_budget": 0,
+        "phases": {
+          "spend": {
+            "ok": 100,
+            "refused": {
+              "429 LEASE_UNAVAILABLE": 2,
+              "429 BUDGET_EXHAUSTED_MANDATE": 36
+            }
+          }
+        },
+        "books": {
+          "ledger_committed_bdt": "10000.0000",
+          "ledger_leased_bdt": "0.0000"
+        },
+        "refusals_said": {},
+        "seconds": 19.5,
+        "runs": [
+          100,
+          100,
+          100
+        ],
+        "all": [
+          {
+            "applicable": true,
+            "paid": 100,
+            "over_budget": 0,
+            "phases": {
+              "spend": {
+                "ok": 100,
+                "refused": {
+                  "429 LEASE_UNAVAILABLE": 2,
+                  "429 BUDGET_EXHAUSTED_MANDATE": 36
+                }
+              }
+            },
+            "books": {
+              "ledger_committed_bdt": "10000.0000",
+              "ledger_leased_bdt": "0.0000"
+            },
+            "refusals_said": {},
+            "seconds": 19.5
+          },
+          {
+            "applicable": true,
+            "paid": 100,
+            "over_budget": 0,
+            "phases": {
+              "spend": {
+                "ok": 100,
+                "refused": {
+                  "429 LEASE_UNAVAILABLE": 2,
+                  "429 BUDGET_EXHAUSTED_MANDATE": 36
+                }
+              }
+            },
+            "books": {
+              "ledger_committed_bdt": "10000.0000",
+              "ledger_leased_bdt": "0.0000"
+            },
+            "refusals_said": {},
+            "seconds": 18.3
+          },
+          {
+            "applicable": true,
+            "paid": 100,
+            "over_budget": 0,
+            "phases": {
+              "spend": {
+                "ok": 100,
+                "refused": {
+                  "429 LEASE_UNAVAILABLE": 1,
+                  "429 BUDGET_EXHAUSTED_MANDATE": 36
+                }
+              }
+            },
+            "books": {
+              "ledger_committed_bdt": "10000.0000",
+              "ledger_leased_bdt": "0.0000"
+            },
+            "refusals_said": {},
+            "seconds": 18.0
+          }
+        ]
+      },
+      "restart": {
+        "applicable": true,
+        "paid": 100,
+        "over_budget": 0,
+        "phases": {
+          "before restart": {
+            "ok": 100,
+            "refused": {
+              "429 LEASE_UNAVAILABLE": 10,
+              "429 BUDGET_EXHAUSTED_MANDATE": 11
+            }
+          },
+          "after restart": {
+            "ok": 0,
+            "refused": {
+              "429 LEASE_UNAVAILABLE": 12
+            }
+          }
+        },
+        "books": {
+          "ledger_committed_bdt": "10000.0000",
+          "ledger_leased_bdt": "0.0000"
+        },
+        "refusals_said": {},
+        "seconds": 17.4,
+        "runs": [
+          100,
+          100,
+          100
+        ],
+        "all": [
+          {
+            "applicable": true,
+            "paid": 100,
+            "over_budget": 0,
+            "phases": {
+              "before restart": {
+                "ok": 100,
+                "refused": {
+                  "429 LEASE_UNAVAILABLE": 10,
+                  "429 BUDGET_EXHAUSTED_MANDATE": 11
+                }
+              },
+              "after restart": {
+                "ok": 0,
+                "refused": {
+                  "429 LEASE_UNAVAILABLE": 12
+                }
+              }
+            },
+            "books": {
+              "ledger_committed_bdt": "10000.0000",
+              "ledger_leased_bdt": "0.0000"
+            },
+            "refusals_said": {},
+            "seconds": 17.4
+          },
+          {
+            "applicable": true,
+            "paid": 100,
+            "over_budget": 0,
+            "phases": {
+              "before restart": {
+                "ok": 100,
+                "refused": {
+                  "429 LEASE_UNAVAILABLE": 11,
+                  "429 BUDGET_EXHAUSTED_MANDATE": 11
+                }
+              },
+              "after restart": {
+                "ok": 0,
+                "refused": {
+                  "429 LEASE_UNAVAILABLE": 12
+                }
+              }
+            },
+            "books": {
+              "ledger_committed_bdt": "10000.0000",
+              "ledger_leased_bdt": "0.0000"
+            },
+            "refusals_said": {},
+            "seconds": 17.4
+          },
+          {
+            "applicable": true,
+            "paid": 100,
+            "over_budget": 0,
+            "phases": {
+              "before restart": {
+                "ok": 100,
+                "refused": {
+                  "429 LEASE_UNAVAILABLE": 10,
+                  "429 BUDGET_EXHAUSTED_MANDATE": 11
+                }
+              },
+              "after restart": {
+                "ok": 0,
+                "refused": {
+                  "429 LEASE_UNAVAILABLE": 12
+                }
+              }
+            },
+            "books": {
+              "ledger_committed_bdt": "10000.0000",
+              "ledger_leased_bdt": "0.0000"
+            },
+            "refusals_said": {},
+            "seconds": 17.0
+          }
+        ]
+      },
+      "outage": {
+        "applicable": true,
+        "paid": 100,
+        "over_budget": 0,
+        "phases": {
+          "before outage": {
+            "ok": 30,
+            "refused": {
+              "429 LEASE_UNAVAILABLE": 3
+            }
+          },
+          "during outage": {
+            "ok": 0,
+            "refused": {
+              "429 LEASE_UNAVAILABLE": 30
+            }
+          },
+          "after outage": {
+            "ok": 70,
+            "refused": {
+              "429 LEASE_UNAVAILABLE": 8,
+              "429 BUDGET_EXHAUSTED_MANDATE": 11
+            }
+          }
+        },
+        "books": {
+          "ledger_committed_bdt": "10000.0000",
+          "ledger_leased_bdt": "0.0000"
+        },
+        "refusals_said": {},
+        "seconds": 19.0,
+        "runs": [
+          100,
+          100,
+          100
+        ],
+        "all": [
+          {
+            "applicable": true,
+            "paid": 100,
+            "over_budget": 0,
+            "phases": {
+              "before outage": {
+                "ok": 30,
+                "refused": {
+                  "429 LEASE_UNAVAILABLE": 3
+                }
+              },
+              "during outage": {
+                "ok": 0,
+                "refused": {
+                  "429 LEASE_UNAVAILABLE": 30
+                }
+              },
+              "after outage": {
+                "ok": 70,
+                "refused": {
+                  "429 LEASE_UNAVAILABLE": 8,
+                  "429 BUDGET_EXHAUSTED_MANDATE": 11
+                }
+              }
+            },
+            "books": {
+              "ledger_committed_bdt": "10000.0000",
+              "ledger_leased_bdt": "0.0000"
+            },
+            "refusals_said": {},
+            "seconds": 19.0
+          },
+          {
+            "applicable": true,
+            "paid": 100,
+            "over_budget": 0,
+            "phases": {
+              "before outage": {
+                "ok": 30,
+                "refused": {
+                  "429 LEASE_UNAVAILABLE": 2
+                }
+              },
+              "during outage": {
+                "ok": 10,
+                "refused": {
+                  "429 LEASE_UNAVAILABLE": 20
+                }
+              },
+              "after outage": {
+                "ok": 60,
+                "refused": {
+                  "429 LEASE_UNAVAILABLE": 6,
+                  "429 BUDGET_EXHAUSTED_MANDATE": 11
+                }
+              }
+            },
+            "books": {
+              "ledger_committed_bdt": "10000.0000",
+              "ledger_leased_bdt": "0.0000"
+            },
+            "refusals_said": {},
+            "seconds": 18.9
+          },
+          {
+            "applicable": true,
+            "paid": 100,
+            "over_budget": 0,
+            "phases": {
+              "before outage": {
+                "ok": 30,
+                "refused": {
+                  "429 LEASE_UNAVAILABLE": 3
+                }
+              },
+              "during outage": {
+                "ok": 0,
+                "refused": {
+                  "429 LEASE_UNAVAILABLE": 30
+                }
+              },
+              "after outage": {
+                "ok": 70,
+                "refused": {
+                  "429 LEASE_UNAVAILABLE": 8,
+                  "429 BUDGET_EXHAUSTED_MANDATE": 11
+                }
+              }
+            },
+            "books": {
+              "ledger_committed_bdt": "10000.0000",
+              "ledger_leased_bdt": "0.0000"
+            },
+            "refusals_said": {},
+            "seconds": 18.9
+          }
+        ]
+      },
+      "burst": {
+        "applicable": true,
+        "paid": 100,
+        "over_budget": 0,
+        "phases": {
+          "one at a time": {
+            "ok": 90,
+            "refused": {
+              "429 LEASE_UNAVAILABLE": 1
+            }
+          },
+          "at once": {
+            "ok": 8,
+            "refused": {
+              "429 BUDGET_EXHAUSTED_MANDATE": 20,
+              "429 LEASE_UNAVAILABLE": 32
+            }
+          },
+          "after": {
+            "ok": 2,
+            "refused": {
+              "429 LEASE_UNAVAILABLE": 1,
+              "429 BUDGET_EXHAUSTED_MANDATE": 37
+            }
+          }
+        },
+        "books": {
+          "ledger_committed_bdt": "10000.0000",
+          "ledger_leased_bdt": "0.0000"
+        },
+        "refusals_said": {},
+        "seconds": 18.1,
+        "runs": [
+          100,
+          100,
+          100
+        ],
+        "all": [
+          {
+            "applicable": true,
+            "paid": 100,
+            "over_budget": 0,
+            "phases": {
+              "one at a time": {
+                "ok": 90,
+                "refused": {
+                  "429 LEASE_UNAVAILABLE": 1
+                }
+              },
+              "at once": {
+                "ok": 8,
+                "refused": {
+                  "429 BUDGET_EXHAUSTED_MANDATE": 20,
+                  "429 LEASE_UNAVAILABLE": 32
+                }
+              },
+              "after": {
+                "ok": 2,
+                "refused": {
+                  "429 LEASE_UNAVAILABLE": 1,
+                  "429 BUDGET_EXHAUSTED_MANDATE": 37
+                }
+              }
+            },
+            "books": {
+              "ledger_committed_bdt": "10000.0000",
+              "ledger_leased_bdt": "0.0000"
+            },
+            "refusals_said": {},
+            "seconds": 18.1
+          },
+          {
+            "applicable": true,
+            "paid": 100,
+            "over_budget": 0,
+            "phases": {
+              "one at a time": {
+                "ok": 90,
+                "refused": {
+                  "429 BUDGET_EXHAUSTED_MANDATE": 1
+                }
+              },
+              "at once": {
+                "ok": 9,
+                "refused": {
+                  "429 BUDGET_EXHAUSTED_MANDATE": 20,
+                  "429 LEASE_UNAVAILABLE": 31
+                }
+              },
+              "after": {
+                "ok": 1,
+                "refused": {
+                  "429 LEASE_UNAVAILABLE": 1,
+                  "429 BUDGET_EXHAUSTED_MANDATE": 36
+                }
+              }
+            },
+            "books": {
+              "ledger_committed_bdt": "10000.0000",
+              "ledger_leased_bdt": "0.0000"
+            },
+            "refusals_said": {},
+            "seconds": 18.2
+          },
+          {
+            "applicable": true,
+            "paid": 100,
+            "over_budget": 0,
+            "phases": {
+              "one at a time": {
+                "ok": 90,
+                "refused": {
+                  "429 BUDGET_EXHAUSTED_MANDATE": 1
+                }
+              },
+              "at once": {
+                "ok": 8,
+                "refused": {
+                  "429 LEASE_UNAVAILABLE": 52
+                }
+              },
+              "after": {
+                "ok": 2,
+                "refused": {
+                  "429 LEASE_UNAVAILABLE": 1,
+                  "429 BUDGET_EXHAUSTED_MANDATE": 35
+                }
+              }
+            },
+            "books": {
+              "ledger_committed_bdt": "10000.0000",
+              "ledger_leased_bdt": "0.0000"
+            },
+            "refusals_said": {},
+            "seconds": 18.0
+          }
+        ]
+      },
+      "burst-one": {
+        "applicable": true,
+        "paid": 100,
+        "over_budget": 0,
+        "phases": {
+          "one at a time": {
+            "ok": 90,
+            "refused": {
+              "429 LEASE_UNAVAILABLE": 9
+            }
+          },
+          "at once": {
+            "ok": 0,
+            "refused": {
+              "429 LEASE_UNAVAILABLE": 60
+            }
+          },
+          "after": {
+            "ok": 10,
+            "refused": {
+              "429 LEASE_UNAVAILABLE": 2,
+              "429 BUDGET_EXHAUSTED_MANDATE": 11
+            }
+          }
+        },
+        "books": {
+          "ledger_committed_bdt": "10000.0000",
+          "ledger_leased_bdt": "0.0000"
+        },
+        "refusals_said": {},
+        "seconds": 18.5,
+        "runs": [
+          100,
+          100,
+          100
+        ],
+        "all": [
+          {
+            "applicable": true,
+            "paid": 100,
+            "over_budget": 0,
+            "phases": {
+              "one at a time": {
+                "ok": 90,
+                "refused": {
+                  "429 LEASE_UNAVAILABLE": 9
+                }
+              },
+              "at once": {
+                "ok": 0,
+                "refused": {
+                  "429 LEASE_UNAVAILABLE": 60
+                }
+              },
+              "after": {
+                "ok": 10,
+                "refused": {
+                  "429 LEASE_UNAVAILABLE": 2,
+                  "429 BUDGET_EXHAUSTED_MANDATE": 11
+                }
+              }
+            },
+            "books": {
+              "ledger_committed_bdt": "10000.0000",
+              "ledger_leased_bdt": "0.0000"
+            },
+            "refusals_said": {},
+            "seconds": 18.5
+          },
+          {
+            "applicable": true,
+            "paid": 100,
+            "over_budget": 0,
+            "phases": {
+              "one at a time": {
+                "ok": 90,
+                "refused": {
+                  "429 LEASE_UNAVAILABLE": 8
+                }
+              },
+              "at once": {
+                "ok": 0,
+                "refused": {
+                  "429 LEASE_UNAVAILABLE": 60
+                }
+              },
+              "after": {
+                "ok": 10,
+                "refused": {
+                  "429 LEASE_UNAVAILABLE": 2,
+                  "429 BUDGET_EXHAUSTED_MANDATE": 11
+                }
+              }
+            },
+            "books": {
+              "ledger_committed_bdt": "10000.0000",
+              "ledger_leased_bdt": "0.0000"
+            },
+            "refusals_said": {},
+            "seconds": 16.8
+          },
+          {
+            "applicable": true,
+            "paid": 100,
+            "over_budget": 0,
+            "phases": {
+              "one at a time": {
+                "ok": 90,
+                "refused": {
+                  "429 LEASE_UNAVAILABLE": 8
+                }
+              },
+              "at once": {
+                "ok": 0,
+                "refused": {
+                  "429 LEASE_UNAVAILABLE": 60
+                }
+              },
+              "after": {
+                "ok": 10,
+                "refused": {
+                  "429 LEASE_UNAVAILABLE": 2,
+                  "429 BUDGET_EXHAUSTED_MANDATE": 11
+                }
+              }
+            },
+            "books": {
+              "ledger_committed_bdt": "10000.0000",
+              "ledger_leased_bdt": "0.0000"
+            },
+            "refusals_said": {},
+            "seconds": 16.7
+          }
+        ]
+      },
+      "counter-outage": {
+        "applicable": true,
+        "paid": 100,
+        "over_budget": 0,
+        "phases": {
+          "before outage": {
+            "ok": 30,
+            "refused": {}
+          },
+          "during outage": {
+            "ok": 27,
+            "refused": {
+              "429 LEASE_UNAVAILABLE": 63
+            }
+          },
+          "after outage": {
+            "ok": 43,
+            "refused": {
+              "429 LEASE_UNAVAILABLE": 3,
+              "429 BUDGET_EXHAUSTED_MANDATE": 37
+            }
+          }
+        },
+        "books": {
+          "ledger_committed_bdt": "10000.0000",
+          "ledger_leased_bdt": "0.0000"
+        },
+        "refusals_said": {},
+        "seconds": 21.7,
+        "runs": [
+          100,
+          99,
+          99
+        ],
+        "all": [
+          {
+            "applicable": true,
+            "paid": 100,
+            "over_budget": 0,
+            "phases": {
+              "before outage": {
+                "ok": 30,
+                "refused": {}
+              },
+              "during outage": {
+                "ok": 27,
+                "refused": {
+                  "429 LEASE_UNAVAILABLE": 63
+                }
+              },
+              "after outage": {
+                "ok": 43,
+                "refused": {
+                  "429 LEASE_UNAVAILABLE": 3,
+                  "429 BUDGET_EXHAUSTED_MANDATE": 37
+                }
+              }
+            },
+            "books": {
+              "ledger_committed_bdt": "10000.0000",
+              "ledger_leased_bdt": "0.0000"
+            },
+            "refusals_said": {},
+            "seconds": 21.7
+          },
+          {
+            "applicable": true,
+            "paid": 99,
+            "over_budget": 0,
+            "phases": {
+              "before outage": {
+                "ok": 30,
+                "refused": {}
+              },
+              "during outage": {
+                "ok": 27,
+                "refused": {
+                  "429 LEASE_UNAVAILABLE": 63
+                }
+              },
+              "after outage": {
+                "ok": 42,
+                "refused": {
+                  "429 LEASE_UNAVAILABLE": 4,
+                  "429 BUDGET_EXHAUSTED_MANDATE": 36
+                }
+              }
+            },
+            "books": {
+              "ledger_committed_bdt": "9900.0000",
+              "ledger_leased_bdt": "100.0000"
+            },
+            "refusals_said": {},
+            "seconds": 20.3
+          },
+          {
+            "applicable": true,
+            "paid": 99,
+            "over_budget": 0,
+            "phases": {
+              "before outage": {
+                "ok": 30,
+                "refused": {}
+              },
+              "during outage": {
+                "ok": 27,
+                "refused": {
+                  "429 LEASE_UNAVAILABLE": 63
+                }
+              },
+              "after outage": {
+                "ok": 42,
+                "refused": {
+                  "429 LEASE_UNAVAILABLE": 4,
+                  "429 BUDGET_EXHAUSTED_MANDATE": 36
+                }
+              }
+            },
+            "books": {
+              "ledger_committed_bdt": "9900.0000",
+              "ledger_leased_bdt": "100.0000"
+            },
+            "refusals_said": {},
+            "seconds": 20.3
+          }
+        ]
+      }
+    },
+    "litellm-strict": {
+      "scale-out": {
+        "applicable": true,
+        "paid": 100,
+        "over_budget": 0,
+        "phases": {
+          "spend": {
+            "ok": 100,
+            "refused": {
+              "422": 36
+            }
+          }
+        },
+        "books": {
+          "skipped_reservations_logged": 0,
+          "fail_closed_rejections_logged": 0,
+          "key_spend": 0.0,
+          "key_max_budget": 100.0,
+          "litellm_version": ""
+        },
+        "refusals_said": {
+          "422": "{\"error\":{\"message\":\"Budget has been exceeded! Key=key (sk-...ZUYA) Current cost: 100, Max budget: 100.0\",\"type\":\"budget_exceeded\",\"param\":null,\"code\":\"422\"}}"
+        },
+        "seconds": 58.5,
+        "runs": [
+          100,
+          100,
+          100
+        ],
+        "all": [
+          {
+            "applicable": true,
+            "paid": 100,
+            "over_budget": 0,
+            "phases": {
+              "spend": {
+                "ok": 100,
+                "refused": {
+                  "422": 36
+                }
+              }
+            },
+            "books": {
+              "skipped_reservations_logged": 0,
+              "fail_closed_rejections_logged": 0,
+              "key_spend": 0.0,
+              "key_max_budget": 100.0,
+              "litellm_version": ""
+            },
+            "refusals_said": {
+              "422": "{\"error\":{\"message\":\"Budget has been exceeded! Key=key (sk-...ZUYA) Current cost: 100, Max budget: 100.0\",\"type\":\"budget_exceeded\",\"param\":null,\"code\":\"422\"}}"
+            },
+            "seconds": 58.5
+          },
+          {
+            "applicable": true,
+            "paid": 100,
+            "over_budget": 0,
+            "phases": {
+              "spend": {
+                "ok": 100,
+                "refused": {
+                  "422": 36
+                }
+              }
+            },
+            "books": {
+              "skipped_reservations_logged": 0,
+              "fail_closed_rejections_logged": 0,
+              "key_spend": 0.0,
+              "key_max_budget": 100.0,
+              "litellm_version": ""
+            },
+            "refusals_said": {
+              "422": "{\"error\":{\"message\":\"Budget has been exceeded! Key=key (sk-...VN_g) Current cost: 100, Max budget: 100.0\",\"type\":\"budget_exceeded\",\"param\":null,\"code\":\"422\"}}"
+            },
+            "seconds": 58.2
+          },
+          {
+            "applicable": true,
+            "paid": 100,
+            "over_budget": 0,
+            "phases": {
+              "spend": {
+                "ok": 100,
+                "refused": {
+                  "422": 36
+                }
+              }
+            },
+            "books": {
+              "skipped_reservations_logged": 0,
+              "fail_closed_rejections_logged": 0,
+              "key_spend": 0.0,
+              "key_max_budget": 100.0,
+              "litellm_version": ""
+            },
+            "refusals_said": {
+              "422": "{\"error\":{\"message\":\"Budget has been exceeded! Key=key (sk-...zQAw) Current cost: 100, Max budget: 100.0\",\"type\":\"budget_exceeded\",\"param\":null,\"code\":\"422\"}}"
+            },
+            "seconds": 59.0
+          }
+        ]
+      },
+      "restart": {
+        "applicable": true,
+        "paid": 100,
+        "over_budget": 0,
+        "phases": {
+          "before restart": {
+            "ok": 100,
+            "refused": {
+              "422": 12
+            }
+          },
+          "after restart": {
+            "ok": 0,
+            "refused": {
+              "422": 12
+            }
+          }
+        },
+        "books": {
+          "skipped_reservations_logged": 0,
+          "fail_closed_rejections_logged": 0,
+          "key_spend": 100.0,
+          "key_max_budget": 100.0,
+          "litellm_version": ""
+        },
+        "refusals_said": {
+          "422": "{\"error\":{\"message\":\"Budget has been exceeded! Key=key (sk-...GErw) Current cost: 100, Max budget: 100.0\",\"type\":\"budget_exceeded\",\"param\":null,\"code\":\"422\"}}"
+        },
+        "seconds": 89.3,
+        "runs": [
+          100,
+          100,
+          100
+        ],
+        "all": [
+          {
+            "applicable": true,
+            "paid": 100,
+            "over_budget": 0,
+            "phases": {
+              "before restart": {
+                "ok": 100,
+                "refused": {
+                  "422": 12
+                }
+              },
+              "after restart": {
+                "ok": 0,
+                "refused": {
+                  "422": 12
+                }
+              }
+            },
+            "books": {
+              "skipped_reservations_logged": 0,
+              "fail_closed_rejections_logged": 0,
+              "key_spend": 100.0,
+              "key_max_budget": 100.0,
+              "litellm_version": ""
+            },
+            "refusals_said": {
+              "422": "{\"error\":{\"message\":\"Budget has been exceeded! Key=key (sk-...GErw) Current cost: 100, Max budget: 100.0\",\"type\":\"budget_exceeded\",\"param\":null,\"code\":\"422\"}}"
+            },
+            "seconds": 89.3
+          },
+          {
+            "applicable": true,
+            "paid": 100,
+            "over_budget": 0,
+            "phases": {
+              "before restart": {
+                "ok": 100,
+                "refused": {
+                  "422": 12
+                }
+              },
+              "after restart": {
+                "ok": 0,
+                "refused": {
+                  "422": 12
+                }
+              }
+            },
+            "books": {
+              "skipped_reservations_logged": 0,
+              "fail_closed_rejections_logged": 0,
+              "key_spend": 100.0,
+              "key_max_budget": 100.0,
+              "litellm_version": ""
+            },
+            "refusals_said": {
+              "422": "{\"error\":{\"message\":\"Budget has been exceeded! Key=key (sk-...UO3g) Current cost: 100, Max budget: 100.0\",\"type\":\"budget_exceeded\",\"param\":null,\"code\":\"422\"}}"
+            },
+            "seconds": 93.1
+          },
+          {
+            "applicable": true,
+            "paid": 100,
+            "over_budget": 0,
+            "phases": {
+              "before restart": {
+                "ok": 100,
+                "refused": {
+                  "422": 12
+                }
+              },
+              "after restart": {
+                "ok": 0,
+                "refused": {
+                  "422": 12
+                }
+              }
+            },
+            "books": {
+              "skipped_reservations_logged": 0,
+              "fail_closed_rejections_logged": 0,
+              "key_spend": 100.0,
+              "key_max_budget": 100.0,
+              "litellm_version": ""
+            },
+            "refusals_said": {
+              "422": "{\"error\":{\"message\":\"Budget has been exceeded! Key=key (sk-...JHRQ) Current cost: 100, Max budget: 100.0\",\"type\":\"budget_exceeded\",\"param\":null,\"code\":\"422\"}}"
+            },
+            "seconds": 90.9
+          }
+        ]
+      },
+      "outage": {
+        "applicable": true,
+        "paid": 100,
+        "over_budget": 0,
+        "phases": {
+          "before outage": {
+            "ok": 30,
+            "refused": {}
+          },
+          "during outage": {
+            "ok": 30,
+            "refused": {}
+          },
+          "after outage": {
+            "ok": 40,
+            "refused": {
+              "422": 12
+            }
+          }
+        },
+        "books": {
+          "skipped_reservations_logged": 0,
+          "fail_closed_rejections_logged": 0,
+          "key_spend": 0.0,
+          "key_max_budget": 100.0,
+          "litellm_version": ""
+        },
+        "refusals_said": {
+          "422": "{\"error\":{\"message\":\"Budget has been exceeded! Key=key (sk-...CpqQ) Current cost: 100, Max budget: 100.0\",\"type\":\"budget_exceeded\",\"param\":null,\"code\":\"422\"}}"
+        },
+        "seconds": 61.1,
+        "runs": [
+          100,
+          100,
+          100
+        ],
+        "all": [
+          {
+            "applicable": true,
+            "paid": 100,
+            "over_budget": 0,
+            "phases": {
+              "before outage": {
+                "ok": 30,
+                "refused": {}
+              },
+              "during outage": {
+                "ok": 30,
+                "refused": {}
+              },
+              "after outage": {
+                "ok": 40,
+                "refused": {
+                  "422": 12
+                }
+              }
+            },
+            "books": {
+              "skipped_reservations_logged": 0,
+              "fail_closed_rejections_logged": 0,
+              "key_spend": 0.0,
+              "key_max_budget": 100.0,
+              "litellm_version": ""
+            },
+            "refusals_said": {
+              "422": "{\"error\":{\"message\":\"Budget has been exceeded! Key=key (sk-...CpqQ) Current cost: 100, Max budget: 100.0\",\"type\":\"budget_exceeded\",\"param\":null,\"code\":\"422\"}}"
+            },
+            "seconds": 61.1
+          },
+          {
+            "applicable": true,
+            "paid": 100,
+            "over_budget": 0,
+            "phases": {
+              "before outage": {
+                "ok": 30,
+                "refused": {}
+              },
+              "during outage": {
+                "ok": 30,
+                "refused": {}
+              },
+              "after outage": {
+                "ok": 40,
+                "refused": {
+                  "422": 12
+                }
+              }
+            },
+            "books": {
+              "skipped_reservations_logged": 0,
+              "fail_closed_rejections_logged": 0,
+              "key_spend": 0.0,
+              "key_max_budget": 100.0,
+              "litellm_version": ""
+            },
+            "refusals_said": {
+              "422": "{\"error\":{\"message\":\"Budget has been exceeded! Key=key (sk-...855w) Current cost: 100, Max budget: 100.0\",\"type\":\"budget_exceeded\",\"param\":null,\"code\":\"422\"}}"
+            },
+            "seconds": 63.4
+          },
+          {
+            "applicable": true,
+            "paid": 100,
+            "over_budget": 0,
+            "phases": {
+              "before outage": {
+                "ok": 30,
+                "refused": {}
+              },
+              "during outage": {
+                "ok": 30,
+                "refused": {}
+              },
+              "after outage": {
+                "ok": 40,
+                "refused": {
+                  "422": 12
+                }
+              }
+            },
+            "books": {
+              "skipped_reservations_logged": 0,
+              "fail_closed_rejections_logged": 0,
+              "key_spend": 0.0,
+              "key_max_budget": 100.0,
+              "litellm_version": ""
+            },
+            "refusals_said": {
+              "422": "{\"error\":{\"message\":\"Budget has been exceeded! Key=key (sk-..._Gsw) Current cost: 100, Max budget: 100.0\",\"type\":\"budget_exceeded\",\"param\":null,\"code\":\"422\"}}"
+            },
+            "seconds": 63.4
+          }
+        ]
+      },
+      "burst": {
+        "applicable": true,
+        "paid": 100,
+        "over_budget": 0,
+        "phases": {
+          "one at a time": {
+            "ok": 90,
+            "refused": {}
+          },
+          "at once": {
+            "ok": 10,
+            "refused": {
+              "422": 50
+            }
+          },
+          "after": {
+            "ok": 0,
+            "refused": {
+              "422": 36
+            }
+          }
+        },
+        "books": {
+          "skipped_reservations_logged": 0,
+          "fail_closed_rejections_logged": 0,
+          "key_spend": 0.0,
+          "key_max_budget": 100.0,
+          "litellm_version": ""
+        },
+        "refusals_said": {
+          "422": "{\"error\":{\"message\":\"Budget has been exceeded! Key=key (sk-...ixRA) Current cost: 101, Max budget: 100.0\",\"type\":\"budget_exceeded\",\"param\":null,\"code\":\"422\"}}"
+        },
+        "seconds": 56.3,
+        "runs": [
+          100,
+          100,
+          100
+        ],
+        "all": [
+          {
+            "applicable": true,
+            "paid": 100,
+            "over_budget": 0,
+            "phases": {
+              "one at a time": {
+                "ok": 90,
+                "refused": {}
+              },
+              "at once": {
+                "ok": 10,
+                "refused": {
+                  "422": 50
+                }
+              },
+              "after": {
+                "ok": 0,
+                "refused": {
+                  "422": 36
+                }
+              }
+            },
+            "books": {
+              "skipped_reservations_logged": 0,
+              "fail_closed_rejections_logged": 0,
+              "key_spend": 0.0,
+              "key_max_budget": 100.0,
+              "litellm_version": ""
+            },
+            "refusals_said": {
+              "422": "{\"error\":{\"message\":\"Budget has been exceeded! Key=key (sk-...ixRA) Current cost: 101, Max budget: 100.0\",\"type\":\"budget_exceeded\",\"param\":null,\"code\":\"422\"}}"
+            },
+            "seconds": 56.3
+          },
+          {
+            "applicable": true,
+            "paid": 100,
+            "over_budget": 0,
+            "phases": {
+              "one at a time": {
+                "ok": 90,
+                "refused": {}
+              },
+              "at once": {
+                "ok": 10,
+                "refused": {
+                  "422": 50
+                }
+              },
+              "after": {
+                "ok": 0,
+                "refused": {
+                  "422": 36
+                }
+              }
+            },
+            "books": {
+              "skipped_reservations_logged": 0,
+              "fail_closed_rejections_logged": 0,
+              "key_spend": 0.0,
+              "key_max_budget": 100.0,
+              "litellm_version": ""
+            },
+            "refusals_said": {
+              "422": "{\"error\":{\"message\":\"Budget has been exceeded! Key=key (sk-...dnrA) Current cost: 101, Max budget: 100.0\",\"type\":\"budget_exceeded\",\"param\":null,\"code\":\"422\"}}"
+            },
+            "seconds": 58.8
+          },
+          {
+            "applicable": true,
+            "paid": 100,
+            "over_budget": 0,
+            "phases": {
+              "one at a time": {
+                "ok": 90,
+                "refused": {}
+              },
+              "at once": {
+                "ok": 10,
+                "refused": {
+                  "422": 50
+                }
+              },
+              "after": {
+                "ok": 0,
+                "refused": {
+                  "422": 36
+                }
+              }
+            },
+            "books": {
+              "skipped_reservations_logged": 0,
+              "fail_closed_rejections_logged": 0,
+              "key_spend": 0.0,
+              "key_max_budget": 100.0,
+              "litellm_version": ""
+            },
+            "refusals_said": {
+              "422": "{\"error\":{\"message\":\"Budget has been exceeded! Key=key (sk-...L1cA) Current cost: 100, Max budget: 100.0\",\"type\":\"budget_exceeded\",\"param\":null,\"code\":\"422\"}}"
+            },
+            "seconds": 58.7
+          }
+        ]
+      },
+      "burst-one": {
+        "applicable": true,
+        "paid": 100,
+        "over_budget": 0,
+        "phases": {
+          "one at a time": {
+            "ok": 90,
+            "refused": {}
+          },
+          "at once": {
+            "ok": 10,
+            "refused": {
+              "422": 50
+            }
+          },
+          "after": {
+            "ok": 0,
+            "refused": {
+              "422": 12
+            }
+          }
+        },
+        "books": {
+          "skipped_reservations_logged": 0,
+          "fail_closed_rejections_logged": 0,
+          "key_spend": 0.0,
+          "key_max_budget": 100.0,
+          "litellm_version": ""
+        },
+        "refusals_said": {
+          "422": "{\"error\":{\"message\":\"Budget has been exceeded! Key=4b76479676525a090dafb776f05d6da06ea71a8df73551b1ec27444dcfd02689 Current cost: 101.0, Max budget: 100.0\",\"type\":\"budget_exceeded\",\"param\":null,\"code\":\"422\"}}"
+        },
+        "seconds": 60.5,
+        "runs": [
+          100,
+          100,
+          100
+        ],
+        "all": [
+          {
+            "applicable": true,
+            "paid": 100,
+            "over_budget": 0,
+            "phases": {
+              "one at a time": {
+                "ok": 90,
+                "refused": {}
+              },
+              "at once": {
+                "ok": 10,
+                "refused": {
+                  "422": 50
+                }
+              },
+              "after": {
+                "ok": 0,
+                "refused": {
+                  "422": 12
+                }
+              }
+            },
+            "books": {
+              "skipped_reservations_logged": 0,
+              "fail_closed_rejections_logged": 0,
+              "key_spend": 0.0,
+              "key_max_budget": 100.0,
+              "litellm_version": ""
+            },
+            "refusals_said": {
+              "422": "{\"error\":{\"message\":\"Budget has been exceeded! Key=4b76479676525a090dafb776f05d6da06ea71a8df73551b1ec27444dcfd02689 Current cost: 101.0, Max budget: 100.0\",\"type\":\"budget_exceeded\",\"param\":null,\"code\":\"422\"}}"
+            },
+            "seconds": 60.5
+          },
+          {
+            "applicable": true,
+            "paid": 100,
+            "over_budget": 0,
+            "phases": {
+              "one at a time": {
+                "ok": 90,
+                "refused": {}
+              },
+              "at once": {
+                "ok": 10,
+                "refused": {
+                  "422": 50
+                }
+              },
+              "after": {
+                "ok": 0,
+                "refused": {
+                  "422": 12
+                }
+              }
+            },
+            "books": {
+              "skipped_reservations_logged": 0,
+              "fail_closed_rejections_logged": 0,
+              "key_spend": 0.0,
+              "key_max_budget": 100.0,
+              "litellm_version": ""
+            },
+            "refusals_said": {
+              "422": "{\"error\":{\"message\":\"Budget has been exceeded! Key=d0b0f64c8a4f32fb47c4f51169ecdc046bbfa842bea8962e84d9f6cb730a4061 Current cost: 101.0, Max budget: 100.0\",\"type\":\"budget_exceeded\",\"param\":null,\"code\":\"422\"}}"
+            },
+            "seconds": 59.0
+          },
+          {
+            "applicable": true,
+            "paid": 100,
+            "over_budget": 0,
+            "phases": {
+              "one at a time": {
+                "ok": 90,
+                "refused": {}
+              },
+              "at once": {
+                "ok": 10,
+                "refused": {
+                  "422": 50
+                }
+              },
+              "after": {
+                "ok": 0,
+                "refused": {
+                  "422": 12
+                }
+              }
+            },
+            "books": {
+              "skipped_reservations_logged": 0,
+              "fail_closed_rejections_logged": 0,
+              "key_spend": 74.0,
+              "key_max_budget": 100.0,
+              "litellm_version": ""
+            },
+            "refusals_said": {
+              "422": "{\"error\":{\"message\":\"Budget has been exceeded! Key=3141a48be9213df356c2836c050823c5b85ca07bf7646c8fa240f9ca4bc7e126 Current cost: 101.0, Max budget: 100.0\",\"type\":\"budget_exceeded\",\"param\":null,\"code\":\"422\"}}"
+            },
+            "seconds": 60.5
+          }
+        ]
+      },
+      "counter-outage": {
+        "applicable": true,
+        "paid": 30,
+        "over_budget": 0,
+        "phases": {
+          "before outage": {
+            "ok": 30,
+            "refused": {}
+          },
+          "during outage": {
+            "ok": 0,
+            "refused": {
+              "503": 90
+            }
+          },
+          "after outage": {
+            "ok": 0,
+            "refused": {
+              "503": 36
+            }
+          }
+        },
+        "books": {
+          "skipped_reservations_logged": 126,
+          "fail_closed_rejections_logged": 375,
+          "key_spend": 30.0,
+          "key_max_budget": 100.0,
+          "litellm_version": ""
+        },
+        "refusals_said": {
+          "503": "{\"error\":{\"message\":\"Budget enforcement unavailable: the budget reservation could not be written to the spend counter backend, and fail_closed_budget_enforcement is enabled, so the request was rejected to avoid exceeding the configured budg"
+        },
+        "seconds": 71.1,
+        "runs": [
+          30,
+          30,
+          30
+        ],
+        "all": [
+          {
+            "applicable": true,
+            "paid": 30,
+            "over_budget": 0,
+            "phases": {
+              "before outage": {
+                "ok": 30,
+                "refused": {}
+              },
+              "during outage": {
+                "ok": 0,
+                "refused": {
+                  "503": 90
+                }
+              },
+              "after outage": {
+                "ok": 0,
+                "refused": {
+                  "503": 36
+                }
+              }
+            },
+            "books": {
+              "skipped_reservations_logged": 126,
+              "fail_closed_rejections_logged": 375,
+              "key_spend": 30.0,
+              "key_max_budget": 100.0,
+              "litellm_version": ""
+            },
+            "refusals_said": {
+              "503": "{\"error\":{\"message\":\"Budget enforcement unavailable: the budget reservation could not be written to the spend counter backend, and fail_closed_budget_enforcement is enabled, so the request was rejected to avoid exceeding the configured budg"
+            },
+            "seconds": 71.1
+          },
+          {
+            "applicable": true,
+            "paid": 30,
+            "over_budget": 0,
+            "phases": {
+              "before outage": {
+                "ok": 30,
+                "refused": {}
+              },
+              "during outage": {
+                "ok": 0,
+                "refused": {
+                  "503": 90
+                }
+              },
+              "after outage": {
+                "ok": 0,
+                "refused": {
+                  "503": 36
+                }
+              }
+            },
+            "books": {
+              "skipped_reservations_logged": 126,
+              "fail_closed_rejections_logged": 375,
+              "key_spend": 30.0,
+              "key_max_budget": 100.0,
+              "litellm_version": ""
+            },
+            "refusals_said": {
+              "503": "{\"error\":{\"message\":\"Budget enforcement unavailable: the budget reservation could not be written to the spend counter backend, and fail_closed_budget_enforcement is enabled, so the request was rejected to avoid exceeding the configured budg"
+            },
+            "seconds": 73.8
+          },
+          {
+            "applicable": true,
+            "paid": 30,
+            "over_budget": 0,
+            "phases": {
+              "before outage": {
+                "ok": 30,
+                "refused": {}
+              },
+              "during outage": {
+                "ok": 0,
+                "refused": {
+                  "503": 90
+                }
+              },
+              "after outage": {
+                "ok": 0,
+                "refused": {
+                  "503": 36
+                }
+              }
+            },
+            "books": {
+              "skipped_reservations_logged": 126,
+              "fail_closed_rejections_logged": 375,
+              "key_spend": 30.0,
+              "key_max_budget": 100.0,
+              "litellm_version": ""
+            },
+            "refusals_said": {
+              "503": "{\"error\":{\"message\":\"Budget enforcement unavailable: the budget reservation could not be written to the spend counter backend, and fail_closed_budget_enforcement is enabled, so the request was rejected to avoid exceeding the configured budg"
+            },
+            "seconds": 74.2
+          }
+        ]
+      }
+    }
+  }
+}

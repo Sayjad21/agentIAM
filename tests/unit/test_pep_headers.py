@@ -126,6 +126,15 @@ class TestRequestHeaders:
             ("content-type", "application/json")
         ]
 
+    @pytest.mark.parametrize("name", ["agentiam-voucher", "AgentIAM-Voucher"])
+    def test_an_agent_cannot_send_a_voucher_upstream(self, name: str) -> None:
+        """Spec 14 §4: only the PEP attaches a voucher, from the lease that funded the call.
+
+        An agent never holds one; a header from it is a mistake or a probe, and forwarding it
+        would let the agent choose which lease a witness charges.
+        """
+        assert filter_request_headers([(name, "f" * 64), ("x-ok", "1")]) == [("x-ok", "1")]
+
     @pytest.mark.parametrize("name", sorted(HOP_BY_HOP))
     def test_every_hop_by_hop_name_is_actually_filtered(self, name: str) -> None:
         """Parametrised so adding a name to the set without handling it fails here."""

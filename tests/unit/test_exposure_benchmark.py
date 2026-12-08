@@ -54,8 +54,33 @@ class TestTheFindings:
         assert "Burst demand: no share loses less than the static split" in page
         assert "Skewed demand: a 5% share loses less than the static split" in page
 
-    def test_only_the_central_check_makes_a_request_wait_on_the_ledger(
+    def test_only_the_per_call_checks_make_a_request_wait_on_the_ledger(
         self, results: dict[str, Any]
     ) -> None:
         waits = {d["key"] for d in results["designs"] if d["waits_on_ledger"]}
-        assert waits == {"b1"}
+        issuers = {d["key"] for d in results["designs"] if d["family"] == "issuer"}
+        assert issuers
+        assert waits == {"b1"} | issuers
+
+    def test_issuer_controls_lose_what_agentiam_loses_at_the_same_share(
+        self, results: dict[str, Any]
+    ) -> None:
+        """B4 bounds the money as a witnessed AgentIAM does; the comparison rests on it."""
+        designs = results["designs"]
+        for b4 in (d for d in designs if d["family"] == "issuer"):
+            ours = next(
+                d for d in designs if d["family"] == "agentiam" and d["share"] == b4["share"]
+            )
+            for rows in results["results"].values():
+                assert rows[b4["key"]]["loss_3600"]["max"] <= float(b4["share"])
+                gap = rows[b4["key"]]["loss_3600"]["mean"] - rows[ours["key"]]["loss_3600"]["mean"]
+                assert abs(gap) < 0.005
+
+    def test_issuer_authorizations_grow_with_payments_and_agentiams_round_trips_do_not(
+        self, results: dict[str, Any]
+    ) -> None:
+        rates = results["rates"]
+        assert [r["issuer_trips"] for r in rates] == [r["payments"] for r in rates]
+        ours = [r["agentiam_trips"] + r["witness_claims"] for r in rates]
+        assert max(ours) - min(ours) < 0.1 * min(ours)
+        assert rates[-1]["issuer_trips"] > 50 * ours[-1]

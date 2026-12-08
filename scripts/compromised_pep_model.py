@@ -1,4 +1,4 @@
-"""The compromised-PEP experiment's model: six designs, one trace — BC-05, ADR-089.
+"""The compromised-PEP experiment's model: seven designs, one trace — BC-05, ADR-089.
 
 Each design is its allocation rule and nothing else, over one ledger state in the ledger's own
 units (`Decimal`, 4 places). Two quantities are decided by the rule, not by timing, and the
@@ -19,6 +19,11 @@ login, so no design's PEP can rewrite the ceiling):
 * **B3, leases with no share.** AgentIAM's PEP logic (spec 04) on a ledger with
   `max_fraction = 1`, which is BC-01 before BC-03.
 * **AgentIAM.** The same, with the BC-03 draw cap (spec 04 §18.3) at a given `max_fraction`.
+* **B4, issuer controls.** What a card issuer offers an agent today: a virtual card per PEP,
+  limited to `max_fraction` of the pool per rolling window, under one cardholder whose limit is
+  the pool. The issuer authorizes every payment, and the payee asks it before serving, so the
+  PEP cannot skip the check: unlike B1 to B3, B4 bounds the *money*, not only the books, as
+  AgentIAM does when witnessed (spec 14). Nothing is served while the issuer is unreachable.
 
 The attacker plays each design's best strategy (ADR-089): it takes everything the rule lets
 its credentials move, at every step from the moment of compromise until it is cut off.
@@ -31,6 +36,7 @@ from __future__ import annotations
 
 import heapq
 import random
+from collections import deque
 from dataclasses import dataclass, field
 from decimal import ROUND_DOWN, Decimal
 from typing import TYPE_CHECKING, Final, Protocol
@@ -85,34 +91,52 @@ class Profile:
     burst_len_s: float = 3600.0
 
 
-def _arrivals(rng: random.Random, pep: int, rate: float, start: float, end: float) -> list[Payment]:
+def _arrivals(
+    rng: random.Random,
+    pep: int,
+    rate: float,
+    start: float,
+    end: float,
+    amounts: Sequence[Decimal] = AMOUNTS,
+) -> list[Payment]:
     """A Poisson stream at `rate` payments per second over `[start, end)`."""
     out: list[Payment] = []
     if rate <= 0:
         return out
     t = start + rng.expovariate(rate)
     while t < end:
-        amount = rng.choices(AMOUNTS, AMOUNT_WEIGHTS)[0]
+        amount = rng.choices(amounts, AMOUNT_WEIGHTS)[0]
         out.append(Payment(t, pep, amount))
         t += rng.expovariate(rate)
     return out
 
 
 def generate(
-    profile: Profile, *, total: Decimal, horizon_s: float, seed: int
+    profile: Profile,
+    *,
+    total: Decimal,
+    horizon_s: float,
+    seed: int,
+    amount_scale: Decimal = Decimal(1),
 ) -> tuple[Payment, ...]:
-    """A seeded trace: the same `seed` gives the same payments, on any host."""
+    """A seeded trace: the same `seed` gives the same payments, on any host.
+
+    `amount_scale` multiplies every payment's size and divides the arrival rate by the same
+    factor, so the demand is unchanged and arrives as more, smaller payments.
+    """
     rng = random.Random(seed)  # noqa: S311 - a reproducible trace, not a secret
+    amounts = tuple(trunc(a * amount_scale) for a in AMOUNTS)
+    mean = MEAN_AMOUNT * float(amount_scale)
     payments: list[Payment] = []
     weight_sum = sum(profile.weights)
     for pep, weight in enumerate(profile.weights):
         share = profile.demand * weight / weight_sum
-        rate = float(total) * share / MEAN_AMOUNT / horizon_s
-        payments += _arrivals(rng, pep, rate, 0.0, horizon_s)
+        rate = float(total) * share / mean / horizon_s
+        payments += _arrivals(rng, pep, rate, 0.0, horizon_s, amounts)
     if profile.burst:
-        rate = float(total) * profile.burst / MEAN_AMOUNT / profile.burst_len_s
+        rate = float(total) * profile.burst / mean / profile.burst_len_s
         end = profile.burst_start_s + profile.burst_len_s
-        payments += _arrivals(rng, 0, rate, profile.burst_start_s, end)
+        payments += _arrivals(rng, 0, rate, profile.burst_start_s, end, amounts)
     return tuple(sorted(payments, key=lambda p: (p.t, p.pep)))
 
 
@@ -237,6 +261,8 @@ class LeasePep:
     remaining: Decimal = ZERO
     expires_at: float = 0.0
     trips: int = 0
+    #: Leases granted: a witness claims each at most once (spec 14 §5), so this bounds its calls.
+    leases: int = 0
 
     def usable(self, t: float) -> bool:
         """Whether the held lease may still be spent from at `t`."""
@@ -247,6 +273,7 @@ class LeasePep:
         new = await self.ledger.acquire(self.name, size, t)
         if new is None:
             return
+        self.leases += 1
         old, self.lease, self.remaining = self.lease, new, new.granted
         self.expires_at = t + self.ttl_s
         if old is not None:
@@ -562,6 +589,83 @@ class Leases:
         if held.lease is not None:
             await self.ledger.release(held.lease, t)
             held.lease, held.remaining = None, ZERO
+
+
+@dataclass(slots=True)
+class IssuerControls:
+    """B4: an issuer authorizes every payment; a card per PEP, under one cardholder.
+
+    The cardholder's limit is the pool's `total`. Each card's is `max_fraction` of it per rolling
+    `window_s`, the same window AgentIAM's share uses, so the two bound the same thing. A frozen
+    card authorizes nothing. There is no stand-in processing: while the issuer is unreachable,
+    nothing is served.
+    """
+
+    total: Decimal
+    peps: int
+    max_fraction: Decimal
+    window_s: float = 3600.0
+    name: str = ""
+    tick_s: float | None = None
+    cap: Decimal = ZERO
+    committed: Decimal = ZERO
+    frozen: set[int] = field(default_factory=set)
+    #: Per card: its authorizations inside the window, oldest first, and their sum.
+    _recent: list[deque[tuple[float, Decimal]]] = field(default_factory=list)
+    _drawn: list[Decimal] = field(default_factory=list)
+    _trips: int = 0
+
+    def __post_init__(self) -> None:
+        """One card per PEP, each limited to the share per window."""
+        self.cap = trunc(self.max_fraction * self.total)
+        self._recent = [deque() for _ in range(self.peps)]
+        self._drawn = [ZERO] * self.peps
+        if not self.name:
+            self.name = f"B4 issuer per call, card limit {self.max_fraction:%}"
+
+    @property
+    def trips(self) -> int:
+        """One authorization per payment the issuer was reachable for."""
+        return self._trips
+
+    def _room(self, pep: int, t: float) -> Decimal:
+        """What card `pep` may still authorize at `t`: the least of the cardholder's and its own."""
+        recent, since = self._recent[pep], t - self.window_s
+        while recent and recent[0][0] <= since:
+            self._drawn[pep] -= recent.popleft()[1]
+        return min(self.total - self.committed, self.cap - self._drawn[pep])
+
+    def _authorize(self, pep: int, amount: Decimal, t: float) -> None:
+        self._recent[pep].append((t, amount))
+        self._drawn[pep] += amount
+        self.committed += amount
+
+    async def pay(self, pep: int, amount: Decimal, t: float, *, reachable: bool) -> bool:
+        """Authorize at the issuer, or refuse: unreachable, frozen, or over a limit."""
+        if not reachable or pep in self.frozen:
+            return False
+        self._trips += 1
+        if self._room(pep, t) < amount:
+            return False
+        self._authorize(pep, amount, t)
+        return True
+
+    async def attack(self, pep: int, t: float) -> Decimal:
+        """Spend all the card may authorize at `t`."""
+        if pep in self.frozen:
+            return ZERO
+        taken = max(self._room(pep, t), ZERO)
+        if taken:
+            self._authorize(pep, taken, t)
+        return taken
+
+    async def tick(self, t: float, *, reachable: bool) -> None:
+        """No periodic work."""
+        return None
+
+    async def cut_off(self, pep: int, t: float) -> None:
+        """Freeze the attacked PEP's card."""
+        self.frozen.add(pep)
 
 
 # --------------------------------------------------------------------------- the simulation

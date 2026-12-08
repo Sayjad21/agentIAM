@@ -213,6 +213,14 @@ Three guards in one operation, and each protects something different — see §6
 
 ### 4.5 `RELEASE(lease)`
 
+> **Never while owed** (CH-6, 2026-12-05). The PEP drains its settlement queue before
+> `RELEASE`, and the drain stops at the first batch the ledger does not take. Under response
+> loss that is ordinary, and a lease was released with settlements still queued: `RELEASE`
+> returned the spent budget and the settlements were refused under §11 (৳660 of ৳3,000
+> unrecorded in one run; ৳430 of ৳2,990 in `CH-06-before.json`). The PEP now drains again until nothing against the lease is queued,
+> bounded by `retire_wait` and the lease's own expiry, and if something still is, keeps the
+> lease for the reaper rather than releasing it owing (`LeasePool(owes=...)`).
+
 Graceful shutdown or idle.
 
 ```
@@ -417,6 +425,16 @@ drops to 40, and returns to 100 after the reap.
 Progress is otherwise unconditional: `ACQUIRE` either grants or returns `Insufficient` without
 blocking, and `RESERVE` never touches the network.
 
+> **"Without blocking" assumed the ledger answers** (CH-6, ADR-095, 2026-12-05). A connection
+> that never answers, as from an expired NAT entry or a host gone without a reset, held a
+> PEP's `ACQUIRE`, `RELEASE` and audit writes until TCP keepalive noticed, by default after
+> hours: in CH-6 at leases of ৳100, 4 of 6 runs stalled. Every statement on a PEP's ledger
+> connection now fails after `command_timeout` (5 s, `AGENTIAM_PEP_LEDGER_TIMEOUT_S`), a
+> connect after the same bound, and the timed-out connection is aborted rather than closed
+> gracefully; the call is retried as an unreachable ledger's is. 8 of 8 runs then passed. A
+> **graceful shutdown** under a partition now ends inside it too: 35.1 s in CH-4, most of it
+> ADR-094's wait for an owed settlement, after which the lease is left to the reaper.
+
 ---
 
 ## 8. Partition behaviour
@@ -476,6 +494,42 @@ checkable (the ledger can compare a PEP's reported clock at acquire time and ref
 badly-skewed PEP), and it must be stated rather than buried. EC-T08 fixes the tolerance test at
 ±30 s for the token-expiry path, where fail-closed makes a wide tolerance harmless; the lease
 path needs the tighter, explicitly configured `S`.
+
+### 9.4 Whose clock a lease runs on (GAP-C, ADR-093, migration `0016`)
+
+§9.1 has two sides, and until `0016` they read three different clocks. `ACQUIRE` stamped
+`expires_at = p_now + ttl` from the **PEP's** clock; the PEP stopped at `expires_at − S` on
+**its own** clock; the reaper reclaimed past `expires_at + S` on the **control plane's**. A PEP
+whose clock lags the ledger's by `Δ` therefore had a lease that, on the reaper's clock, expired
+`Δ` early, while the PEP used it for the full `ttl`. Past `Δ > 2S` (10 s by default) the
+reaper reclaims and re-issues budget the lagging PEP is still spending. BC-01 refused a clock
+*ahead* by more than `S`, which is the harmless direction, and called a lagging one safe
+because it "only shortens a lease". It shortens it in the ledger's books, not in the PEP's.
+Measured on the development host on 2026-12-04: its Docker VM ran 693 s ahead of the host,
+so every lease a host-side PEP took was past `expires_at + S` on arrival.
+
+**Rule, since `0016`:**
+
+1. For a PEP login, `ACQUIRE` stamps `granted_at` and `expires_at = granted_at + ttl` on the
+   **ledger's** clock. The caller's `p_now` is not used for either.
+2. The PEP counts the lease's life on **its own** clock, from the instant it **sent** the
+   `ACQUIRE`: its local expiry is `sent_at + (expires_at − granted_at)`. It stops at that minus
+   `S`, as before.
+3. The reaper compares `expires_at + S` with the **ledger's** clock.
+
+Then the PEP stops, in true time, no later than `sent + ttl − S`, and the ledger grants no
+earlier than `sent`, so the earliest reclaim is at least `sent + ttl + S`: a gap of `2S` that
+no clock **offset** can close. What `S` still has to cover is clock **rate**: a PEP clock
+running slow by more than `S / ttl` (8 %, against the ~0.01 % of an unsynchronized crystal).
+Network delay only ever moves the PEP's local start earlier, which is the safe direction.
+
+So safety no longer assumes skew within `S`, and nothing needs refusing for it. BC-01's
+refusal of a clock more than `S` ahead is removed: it existed so a far-ahead clock could not
+hold a slice past the TTL, and rule 1 bounds that by construction. An honest PEP whose clock
+is ahead is no longer refused every lease. §17 question 1 is answered: no.
+
+The schema owner keeps the caller's clock (`p_now`). That is how tests place a lease in time,
+and the owner writes `leases` directly anyway (§18.2).
 
 ---
 
@@ -611,7 +665,8 @@ State these voluntarily. Each has a bound.
    until that clamp exists, by the larger of `lease_size` and the largest single request the PEP
    was holding a lease for (§4.1a) — for at most `ttl + S + ttl/4` (80 s with defaults). Mitigations: short TTL, graceful-shutdown
    `RELEASE`, and heartbeat-based early reclaim. Do not pretend it does not exist.
-2. **Safety depends on bounded clock skew** (§9.3). Beyond `S`, overspend is possible within the
+2. ~~**Safety depends on bounded clock skew** (§9.3).~~ Since §9.4 (ADR-093) it depends only on
+   clock *rate* over one TTL; offset is no longer assumed. As first written: Beyond `S`, overspend is possible within the
    excess.
 3. **Late commits are dropped from the budget** (§11). The pool stays correct; a real spend goes
    unrecorded and is flagged for reconciliation.
@@ -626,6 +681,13 @@ State these voluntarily. Each has a bound.
 
 A model of §4 was executed before this document was written. Reproduce by re-running the
 protocol model against these scenarios; T-013 and T-016 turn them into real tests.
+
+> **Reproducible since 2026-12-05.** The model is committed (`scripts/lease_model.py`) and
+> `make bench-lease-model` explores it exhaustively within bounds and by random walk, as built
+> and with each guard removed: every guard below breaks what this table says, and the as-built
+> protocol breaks nothing (`docs/benchmarks/lease-model.md`). `tests/integration/test_lease_model.py`
+> checks the model against the real SQL functions step by step. The frequencies below came from
+> the original, uncommitted run; the committed ones differ in their bounds and are in that file.
 
 | Scenario | Result |
 |---|---|
@@ -669,7 +731,7 @@ broke.
 
 | # | Question | Owner |
 |---|---|---|
-| 1 | Should the ledger refuse a lease to a PEP whose reported clock is skewed beyond `S` (§9.3) | T-013 |
+| ~~1~~ | ~~Should the ledger refuse a lease to a PEP whose reported clock is skewed beyond `S` (§9.3)~~ — **resolved in ADR-093: no.** The ledger stamps a PEP login's lease on its own clock and the PEP counts from when it asked, so offset no longer matters (§9.4) | done |
 | ~~2~~ | ~~Heartbeat-based early reclaim: worth it, or is TTL sufficient for the demo~~ — **resolved in T-021: TTL is sufficient, and a heartbeat would make things worse.** See below | done |
 | ~~3~~ | ~~Batching window for `LEDGER_COMMIT` — latency against ledger write load~~ — **resolved in T-022: 64 records or 500 ms, whichever comes first.** See §17.2 | done |
 | 4 | Should reconciliation anomalies block a mandate from being marked complete | T-014 |
@@ -753,8 +815,9 @@ could skip them: raise `total`, set `committed = 0`, or delete the audit chain.
    (`insufficient_privilege`). The schema owner and superusers are exempt: they run the
    reaper, revocation and tests.
 4. **A slice is bounded in time.** `ACQUIRE` refuses a `ttl` outside `(0, max_ttl]`
-   (`max_ttl` = 1 hour) and a caller clock more than `S` ahead of the ledger's. So a lease's
-   `expires_at` is never more than `S + max_ttl` past the ledger's own clock, and the reaper
+   (`max_ttl` = 1 hour), and stamps a PEP login's `expires_at` on the ledger's own clock
+   (§9.4, since `0016`; before it, a caller clock more than `S` ahead was refused). So a
+   lease's `expires_at` is never more than `max_ttl` past the ledger's clock, and the reaper
    (§4.6) bounds how long a compromised PEP can hold budget away from the pool.
 5. **`pep_id` is a label, `holder` is the identity.** `pep_id` stays what the PEP calls itself
    on metrics and the console; only `holder` is authenticated.

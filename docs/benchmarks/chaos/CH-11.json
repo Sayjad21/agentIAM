@@ -1,0 +1,118 @@
+{
+  "scenario": "CH-11",
+  "title": "Postgres connection-pool exhaustion",
+  "expected": "graceful 503; fail closed",
+  "run_id": "d935cf45-5166-44e2-a277-de3ba79644b0",
+  "started_at": "2026-12-05T10:05:06.851209+00:00",
+  "duration_s": 6.265,
+  "invariant": {
+    "interval_s": 0.25,
+    "samples": 26,
+    "held": 26,
+    "violated": 0,
+    "unavailable": 0,
+    "violations": [],
+    "unavailable_reasons": []
+  },
+  "timeline": [
+    {
+      "t_s": 0.0,
+      "event": "scenario started"
+    },
+    {
+      "t_s": 0.894,
+      "event": "pool exhausted"
+    },
+    {
+      "t_s": 2.715,
+      "event": "pool returned"
+    },
+    {
+      "t_s": 6.262,
+      "event": "scenario ended"
+    },
+    {
+      "t_s": 6.263,
+      "event": "final sweep"
+    }
+  ],
+  "measurements": {
+    "served_while_exhausted": 10,
+    "refused_503_fail_closed": 43,
+    "refused_429_lease": 7,
+    "statuses_while_exhausted": {
+      "200": 10,
+      "429": 7,
+      "503": 43
+    },
+    "p99_ms_while_exhausted": 7.97,
+    "served_after_recovery": 10,
+    "paid": "300.0000",
+    "committed": "300.0000",
+    "audit_records": 37,
+    "decisions_recorded_and_served": 30,
+    "final_sweep_readable": true
+  },
+  "loads": [
+    {
+      "label": "healthy",
+      "sent": 10,
+      "ok": 10,
+      "dropped": 0,
+      "by_status": {
+        "200": 10
+      },
+      "by_reason": {},
+      "errors": [],
+      "latency_ms": {
+        "p50": 6.337,
+        "p99": 6.881,
+        "max": 6.881,
+        "mean": 6.182
+      }
+    },
+    {
+      "label": "pool exhausted",
+      "sent": 60,
+      "ok": 10,
+      "dropped": 0,
+      "by_status": {
+        "200": 10,
+        "429": 7,
+        "503": 43
+      },
+      "by_reason": {
+        "CONTROL_PLANE_UNAVAILABLE_FAIL_CLOSED": 43,
+        "LEASE_UNAVAILABLE": 7
+      },
+      "errors": [],
+      "latency_ms": {
+        "p50": 3.23,
+        "p99": 7.97,
+        "max": 7.97,
+        "mean": 3.589
+      }
+    },
+    {
+      "label": "recovered",
+      "sent": 10,
+      "ok": 10,
+      "dropped": 0,
+      "by_status": {
+        "200": 10
+      },
+      "by_reason": {},
+      "errors": [],
+      "latency_ms": {
+        "p50": 6.367,
+        "p99": 9.616,
+        "max": 9.616,
+        "mean": 6.363
+      }
+    }
+  ],
+  "notes": [
+    "The PEP's own SQLAlchemy pool: 2 connections, no overflow, 1 s checkout timeout, both held by a sleeping statement. Audit buffer of 16."
+  ],
+  "verdict": "held"
+}

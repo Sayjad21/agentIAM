@@ -79,7 +79,7 @@ today.
 | C12 | Admin console | **Built.** Overview, identity tree, live decisions, budgets, audit and custody, escalations, policy |
 | C13 | Reference demo agent | **Built.** `make demo-agent`: a live LLM (Gemini, Groq or Ollama) acting as the doc reader through the SDK and the PEP, with a scripted fallback. The transcript reports what the model actually did — measured: `gemini-3.5-flash-lite` resisted the invoice's injection, so the refusal was shown with a labelled forced attempt. The rest of the traffic is still scripted |
 | C14 | Observability | **Built.** OTEL traces to Tempo, Prometheus, two Grafana dashboards |
-| C15 | Load, chaos and adversarial suites | **Built in reduced scope.** 5 of 12 chaos scenarios, 22 red-team attacks, and NFR-2 not established (§6) |
+| C15 | Load, chaos and adversarial suites | **Built in reduced scope.** All 12 chaos scenarios (CH-9's expectation not met by design), 22 red-team attacks, and NFR-2 not established (§6) |
 
 **Out of scope by design** (`PLAN.md` §1.4): moving real money (only settlement instructions
 are emitted), any custom cryptography, policy language or datastore, blockchain, multi-region,
@@ -295,7 +295,7 @@ ratio.
 
 | Claim | Result | Source |
 |---|---|---|
-| NFR-3 budget invariant under failure | **Held** in every chaos run: CH-1 (Postgres down 30 s), CH-3 (SIGKILL a PEP), CH-4 (partition), CH-8 (Ollama down), CH-10 (rolling restart). 7 of 12 scenarios not run | [`benchmarks/chaos-results.md`](benchmarks/chaos-results.md) |
+| NFR-3 budget invariant under failure | **Held** in all twelve chaos scenarios (2026-12-05). Two found bugs the invariant could not see, because each lost spend from the books rather than overspending them: CH-7 (clock skew, ADR-093) and CH-6 (response loss, ADR-094). CH-9 fails drift open, by design | [`benchmarks/chaos-results.md`](benchmarks/chaos-results.md) |
 | NFR-4 revocation propagation < 2 s | p99 **11 µs – 16 ms** across 5 runs with 3 PEPs on real Redis; subtree revocation of a 12-agent tree 11–79 µs. **Loopback only** | T-039, T-040 |
 | NFR-5 no secrets in logs | AST scan of every logger call plus a runtime capture scanner. Found one real leak (the NL statement logged verbatim), now fixed | `tests/security/test_secret_scanning.py` |
 | NFR-6 tamper detection | Edits, deletions, reordering and head truncation are all detected | spec 08, `verify_audit_chain.py` |

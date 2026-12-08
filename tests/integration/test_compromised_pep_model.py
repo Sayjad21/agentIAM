@@ -1,6 +1,6 @@
 """The experiment's model against Postgres — BC-05, ADR-089.
 
-`docs/benchmarks/exposure.md` compares six designs in a model. Its AgentIAM and B3 rows rest on
+`docs/benchmarks/exposure.md` compares seven designs in a model. Its AgentIAM and B3 rows rest on
 `ModelLedger` being `ledger_acquire`, `ledger_commit_batch` and `ledger_release` as two PEP
 logins see them. This replays one trace through the model's own `LeasePep` twice, once on
 `ModelLedger` and once on the real functions, and requires the same answer to every request,

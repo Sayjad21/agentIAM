@@ -2,19 +2,20 @@
   "scenario": "CH-01",
   "title": "Kill Postgres for 30 s",
   "expected": "PEPs spend leases, then fail closed; recovery is clean; invariant holds",
-  "run_id": "eeea3437-8c25-4f4e-a4b8-3450e4f03ee5",
-  "started_at": "2026-10-18T11:38:34.103165+00:00",
-  "duration_s": 31.795,
+  "run_id": "2144e649-1c68-4329-8b73-1207acf2ce42",
+  "started_at": "2026-12-05T10:00:15.587411+00:00",
+  "duration_s": 31.843,
   "invariant": {
     "interval_s": 0.25,
-    "samples": 127,
+    "samples": 13,
     "held": 3,
     "violated": 0,
-    "unavailable": 124,
+    "unavailable": 10,
     "violations": [],
     "unavailable_reasons": [
       "InterfaceError: (sqlalchemy.dialects.postgresql.asyncpg.InterfaceError) <class 'asyncpg.exceptions._base.InterfaceError'>: connection is closed\n[SQL: \n    SELECT\n        b.id  ",
-      "OSError: Multiple exceptions: [Errno 111] Connect call failed ('::1', 58495, 0, 0), [Errno 111] Connect call failed ('127.0.0.1', 58495)",
+      "ConnectionError: unexpected connection_lost() call",
+      "ConnectionRefusedError: [WinError 1225] The remote computer refused the network connection",
       "CannotConnectNowError: the database system is starting up"
     ]
   },
@@ -24,27 +25,27 @@
       "event": "scenario started"
     },
     {
-      "t_s": 0.032,
+      "t_s": 0.059,
       "event": "stopping postgres"
     },
     {
-      "t_s": 0.839,
+      "t_s": 0.643,
       "event": "postgres stopped"
     },
     {
-      "t_s": 31.175,
+      "t_s": 31.024,
       "event": "starting postgres"
     },
     {
-      "t_s": 31.682,
-      "event": "postgres accepting connections after 0.3 s"
+      "t_s": 31.776,
+      "event": "postgres accepting connections after 0.5 s"
     },
     {
-      "t_s": 31.793,
+      "t_s": 31.84,
       "event": "scenario ended"
     },
     {
-      "t_s": 31.793,
+      "t_s": 31.84,
       "event": "final sweep"
     }
   ],
@@ -52,11 +53,11 @@
     "leased_before_outage": "300.0000",
     "local_remaining_at_cut": "200.0000",
     "committed_before_outage": "0.0000",
-    "outage_s": 30.34,
+    "outage_s": 30.38,
     "spent_during_outage": "200.0000",
     "served_during_outage": 8,
     "refused_during_outage": 6,
-    "recovery_s": 0.29,
+    "recovery_s": 0.55,
     "leased_after_recovery": "300.0000",
     "acquire_failures": 1,
     "final_sweep_readable": true
@@ -73,10 +74,10 @@
       "by_reason": {},
       "errors": [],
       "latency_ms": {
-        "p50": 3.492,
-        "p99": 6.446,
-        "max": 6.446,
-        "mean": 3.905
+        "p50": 7.663,
+        "p99": 11.686,
+        "max": 11.686,
+        "mean": 7.804
       }
     },
     {
@@ -93,10 +94,10 @@
       },
       "errors": [],
       "latency_ms": {
-        "p50": 1.646,
-        "p99": 3.633,
-        "max": 3.633,
-        "mean": 1.662
+        "p50": 3.588,
+        "p99": 5.918,
+        "max": 5.918,
+        "mean": 3.702
       }
     },
     {
@@ -110,10 +111,10 @@
       "by_reason": {},
       "errors": [],
       "latency_ms": {
-        "p50": 1.798,
-        "p99": 2.348,
-        "max": 2.348,
-        "mean": 1.947
+        "p50": 3.503,
+        "p99": 4.846,
+        "max": 4.846,
+        "mean": 3.867
       }
     }
   ],

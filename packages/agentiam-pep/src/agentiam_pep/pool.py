@@ -60,6 +60,9 @@ logger = logging.getLogger(__name__)
 
 #: How often a retiring lease checks whether its open reservations have settled.
 _SETTLE_POLL_S = 0.005
+#: Between drains of a lease that is still owed: the settlement queue's own retry pace is
+#: slower, so this only bounds how soon a recovered ledger is noticed.
+_OWED_POLL_S = 0.1
 
 #: Money is `NUMERIC(20,4)`: an adaptive request is rounded up to it.
 _CENT = Decimal("0.0001")
@@ -67,11 +70,42 @@ _CENT = Decimal("0.0001")
 
 @dataclass(frozen=True, slots=True)
 class LeaseGrant:
-    """What `ACQUIRE` returns — the ledger-issued, immutable facts (spec 04 §2.2)."""
+    """What `ACQUIRE` returns — the ledger-issued, immutable facts (spec 04 §2.2).
+
+    `expires_at` is on **this PEP's** clock: build one from a ledger row with `on_local_clock`.
+    `voucher` is set for a lease of a witnessed budget (spec 14 §3): the PEP sends it with each
+    upstream call the lease funds, and the witness that moves the money counts against it.
+    """
 
     id: uuid.UUID
     granted: Decimal
     expires_at: datetime
+    voucher: str | None = None
+
+    @classmethod
+    def on_local_clock(
+        cls,
+        *,
+        id: uuid.UUID,  # noqa: A002 - the field's own name
+        granted: Decimal,
+        granted_at: datetime,
+        expires_at: datetime,
+        sent_at: datetime,
+        voucher: str | None = None,
+    ) -> LeaseGrant:
+        """The ledger's grant, with its life counted on this PEP's clock (spec 04 §9.4).
+
+        The ledger stamps a PEP login's lease on its own clock, which is not this one. The
+        lease lasts `expires_at - granted_at`, and it cannot have started before `sent_at`,
+        when this PEP asked; so counting from `sent_at` ends it no later than the ledger's
+        reaper assumes, whatever the two clocks' offset.
+        """
+        return cls(
+            id=id,
+            granted=granted,
+            expires_at=sent_at + (expires_at - granted_at),
+            voucher=voucher,
+        )
 
 
 class LedgerClient(Protocol):
@@ -200,17 +234,27 @@ class LeasePool:
         mandate_id: uuid.UUID,
         now: Callable[[], datetime],
         before_release: Callable[[], Awaitable[None]] | None = None,
+        owes: Callable[[uuid.UUID], bool] | None = None,
     ) -> None:
         """Build an empty pool. Nothing is acquired until `prime()`.
 
         `before_release` is awaited immediately before every `RELEASE` — see `_release`.
-        `None` keeps the pre-T-052 behaviour and is what the pure unit tests use.
+        `None` keeps the pre-T-052 behaviour and is what the pure unit tests use. `owes` says
+        whether a settlement against a lease is still queued after it (CH-6): with it, a lease
+        is never released owing. The settlement queue's `owes` is the one to pass.
         """
         self._client = client
         self._settings = settings
         self._mandate_id = mandate_id
         self._now = now
         self._before_release = before_release
+        self._owes = owes
+        #: Leases kept rather than released because settlements against them were still
+        #: queued when the wait ran out (CH-6). The reaper takes each after it expires.
+        self.kept_owing = 0
+        #: Releases where the first drain left settlements against the lease queued, so the
+        #: pool drained again before releasing (CH-6). Without the wait each was a loss.
+        self.owed_at_release = 0
         self._held: dict[BudgetDimension, _Held] = {}
         #: Every lease not yet released — the held ones and any being retired — so a
         #: reservation settles against the lease that funded it (gap 38).
@@ -269,9 +313,9 @@ class LeasePool:
         await self._settled(lease)
         self._leases.pop(lease.id, None)
         self._open.pop(lease.id, None)
-        await self._release(lease.id)
+        await self._release(lease.id, expires_at=lease.expires_at)
 
-    async def _release(self, lease_id: uuid.UUID) -> None:
+    async def _release(self, lease_id: uuid.UUID, *, expires_at: datetime | None = None) -> None:
         """`RELEASE` one lease, after letting anything owed against it settle first.
 
         **The order is the whole point, and getting it wrong is a double-spend.** `RELEASE`
@@ -290,10 +334,46 @@ class LeasePool:
 
         The hook is awaited on *both* release paths, top-up and shutdown, because both
         retire a lease that may still owe the ledger something.
+
+        **One drain is not always enough** (CH-6). `drain()` stops at the first batch the
+        ledger does not take, so that an unreachable ledger ends it; under 10 % response loss
+        that is an ordinary event, and the lease was then released with settlements still
+        queued: ৳3,000 paid and ৳2,340 recorded in one run. With `owes`, this drains again
+        until nothing against the lease is queued, bounded as `_settled` is, and if something
+        still is, keeps the lease. It expires and the reaper takes it back with what was
+        settled; stranded budget for one TTL is spec 04 §14's stated cost, and wrong books are
+        not.
         """
         if self._before_release is not None:
             await self._before_release()
+            if self._owes is not None and not await self._settle_owed(lease_id, expires_at):
+                self.kept_owing += 1
+                logger.warning(
+                    "keeping lease %s rather than releasing it: settlements against it are "
+                    "still queued; it expires and the reaper reclaims it",
+                    lease_id,
+                )
+                return
         await self._client.release(lease_id=lease_id)
+
+    async def _settle_owed(self, lease_id: uuid.UUID, expires_at: datetime | None) -> bool:
+        """Drain until nothing against `lease_id` is queued; whether that happened in time."""
+        assert self._owes is not None and self._before_release is not None  # noqa: S101
+        loop = asyncio.get_running_loop()
+        bound = self._settings.retire_wait.total_seconds()
+        if expires_at is not None:
+            bound = min(bound, (expires_at - self._settings.skew - self._now()).total_seconds())
+        deadline = loop.time() + max(0.0, bound)
+        owed = self._owes(lease_id)
+        if owed:
+            self.owed_at_release += 1
+        while owed:
+            if loop.time() >= deadline:
+                return False
+            await asyncio.sleep(_OWED_POLL_S)
+            await self._before_release()
+            owed = self._owes(lease_id)
+        return True
 
     # -- acquisition ----------------------------------------------------------------
 
@@ -389,6 +469,7 @@ class LeasePool:
                 remaining_local=grant.granted,
                 expires_at=grant.expires_at,
                 state=LeaseState.ACTIVE,
+                voucher=grant.voucher,
             )
             self._held[dimension] = _Held(lease=lease)
             self._leases[lease.id] = lease
@@ -407,6 +488,7 @@ class LeasePool:
             remaining_local=grant.granted,
             expires_at=grant.expires_at,
             state=LeaseState.ACTIVE,
+            voucher=grant.voucher,
         )
         self._leases[held.lease.id] = held.lease
         held.mandate_exhausted = False
@@ -425,6 +507,15 @@ class LeasePool:
         return grant
 
     # -- the hot path ---------------------------------------------------------------
+
+    def voucher_for(self, lease_id: uuid.UUID) -> str | None:
+        """The spend voucher of the lease `lease_id`, if it has one (spec 14 §4).
+
+        The proxy sends it with the upstream call a reservation against that lease funds, so a
+        witness counts the payment against the lease that paid for it. Memory only.
+        """
+        lease = self._leases.get(lease_id)
+        return None if lease is None else lease.voucher
 
     def reserve(self, dimension: BudgetDimension, amount: Decimal) -> Reservation:
         """Hold `amount` locally. Synchronous, and never touches the network.
@@ -705,7 +796,7 @@ class LeasePool:
                 await self._settled(held.lease)
                 held.lease.state = LeaseState.RELEASED
                 self._leases.pop(held.lease.id, None)
-                await self._release(held.lease.id)
+                await self._release(held.lease.id, expires_at=held.lease.expires_at)
 
 
 class PoolStatus(Enum):
@@ -757,6 +848,7 @@ class LeasePoolRegistry:
         *,
         now: Callable[[], datetime],
         before_release: Callable[[], Awaitable[None]] | None = None,
+        owes: Callable[[uuid.UUID], bool] | None = None,
         unknown_ttl: timedelta = timedelta(seconds=30),
         dimension: BudgetDimension = BudgetDimension.SPEND_BDT,
     ) -> None:
@@ -769,6 +861,7 @@ class LeasePoolRegistry:
         self._settings = settings
         self._now = now
         self._before_release = before_release
+        self._owes = owes
         self._unknown_ttl = unknown_ttl
         self._dimension = dimension
         self._pools: dict[uuid.UUID, LeasePool] = {}
@@ -885,6 +978,7 @@ class LeasePoolRegistry:
             mandate_id=mandate_id,
             now=self._now,
             before_release=self._before_release,
+            owes=self._owes,
         )
         failures, capped = pool.acquire_failures, pool.share_capped
         try:

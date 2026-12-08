@@ -15,11 +15,11 @@ than none.
 |---|---|
 | **Tickets** | **50 of 54 in scope done** (T-015 in BC-03) · T-057, T-058 superseded by BC-08 · T-059, T-061 (reduced) left · 7 deferred · 61 defined (`PLAN.md` §9). Sprint: BC-01…BC-08 of 8 done |
 | **Milestones** | Everything through hardening (T-051…T-056) is complete. Demo and submission (T-057…T-061) is in progress |
-| **Tests** | 3,567 collected. `make check` runs 3,178, all passing; the other 389 are `integration`, `e2e`, `chaos` and `perf`, each run by its own target and CI job |
+| **Tests** | 4,386 collected (2026-12-05). 3,800 need no infrastructure; the other 586 are `integration`, `e2e`, `chaos` and `perf`, each run by its own target and CI job. On the Windows development host one unit test fails by design of the platform (`test_bootstrap_demo_secrets`, POSIX file modes) |
 | **Coverage** | `agentiam-core` 100% of statements, held since T-005. Whole tree ~98% when last measured (T-051). Reported, not gated — gap 14 |
 | **CI** | Nine jobs on push/PR: lint, types and tests with the NFR-1 benchmark · integration against real Postgres · end-to-end slice · core purity · evidence pack, `performance.md` and `chaos-results.md` drift checks · compose health · full demo stack (NFR-8) · security scan (bandit, pip-audit, trivy, gitleaks, SBOM, log secret scanner) · nightly chaos. `release.yml` is tag-triggered and has never run against a real tag |
-| **Specs** | 12 (`specs/01`…`12`), each written before its code |
-| **ADRs** | 91 (ADR-001…ADR-091) |
+| **Specs** | 14 (`specs/01`…`14`), each written before its code |
+| **ADRs** | 99 (ADR-001…ADR-099) |
 
 ---
 
@@ -128,6 +128,27 @@ the identity tree joins reader to payer with an orange edge. Measured (`make ben
 6 of 8 injected forms escalated, the 2 missed being ones the model has to compute; 1 of 4
 honest payments escalated, against 4 of 4 for the lineage design it replaced.
 
+**The research gaps are closed (2026-12-05), except GAP-E.** A PEP login's lease runs on the
+ledger's clock (ADR-093, migration `0016`): a lagging PEP's lease had been reapable while live.
+A lease is never released while settlements against it are queued (ADR-094): CH-6 measured ৳660
+of ৳3,000 lost without it in its first run, ৳430 of ৳2,990 in the committed one
+(`CH-06-before.json`). All twelve chaos scenarios run (`chaos-results.md`). The protocol
+model is committed and checked against the SQL (`lease-model.md`). The compromised-PEP
+experiment found the books and the pool bounded but not money sent to a trusting upstream;
+**spend vouchers close that** (ADR-096, spec 14, migration `0017`): when the payment rail
+counts against a per-lease voucher, an under-reporting login moved ৳125,000, one share, against
+৳2,276,163 unwitnessed, and an honest renewing PEP was charged what it spent
+(`compromised-pep.md`). Off by default; `deployment.md` §3 turns it on. The bound is
+model-checked, each of six safeguards shown necessary, and the model replayed against the real
+ledger and witness (`voucher-model.md`). The witness writes every payment to a synced journal
+before the money moves, so a crash forgets nothing, at 0.44 ms a payment (ADR-098,
+`witness-journal.md`). Who must collude to break the bound is measured
+(`tests/integration/test_collusion.py`).
+Every ledger statement a PEP sends is now bounded (ADR-095): CH-6 at
+small leases found top-ups, releases and audit writes waiting for ever on a dead connection.
+With it a partitioned PEP shuts down in 35.1 s without the partition healing, which closes
+gap 21. NFR-2 still needs a second machine (gap 46). Against real gateways from their own images (ADR-099, `versus.md`): agentgateway's local limit paid 300 of a 100-payment budget on three replicas, LiteLLM's default 185 with Redis down; their safe settings held by refusing everything while a store was down; AgentIAM held 100 in all 18 runs and kept paying from its leases.
+
 | Ticket | State |
 |---|---|
 | **T-057** Demo scenario scripting | **Superseded by BC-08.** `DEMO.md` runs nine beats, each one command or one page: `demo-seed`, `demo-agent`, `demo-conc`, `demo-taint`, `demo-hijack`, `demo-custody`, `demo-mcp`, plus `/run`, `/policy` and the tree's revoke. Goal drift is not a beat: it needs the opt-in Ollama model and a route with drift on, and no `make demo-drift` exists (`MASTER.md` §7.8) |
@@ -150,8 +171,8 @@ Each has a resumption trigger, recorded in `PLAN.md` §21.
 | T-060 | Paper draft. BIIN scores the demo and report. The research track is planned in `research/` | Post-BIIN |
 
 **Built in reduced scope:** 8 of 9 caveat kinds (`RateLimit` dropped) · Cedar only, no OPA ·
-2 of 4 Grafana dashboards · 22 of 33 red-team attacks · 5 of 12 chaos scenarios · 100 and 500
-RPS load profiles, and 500 could not be offered on one machine · drift features f1, f2, f5 of
+2 of 4 Grafana dashboards · 22 of 33 red-team attacks · all 12 chaos scenarios, but CH-9's
+expectation is not met by design (drift fails open) · 100 and 500 RPS load profiles, and 500 could not be offered on one machine · drift features f1, f2, f5 of
 six · no `mutmut` run.
 
 ---
@@ -186,8 +207,6 @@ findings in `JOURNAL.md`'s appendix; a number is never reused.
 | # | Gap | Impact if left | Where it lands |
 |---|---|---|---|
 | 28 | **An agent's Cedar role is static deployment configuration.** ADR-069 gave the PEP a per-agent role source — `AGENTIAM_PEP_ROLE_ASSIGNMENTS_PATH`, a JSON map of delegation path to role — which is what made the shipped bundle's `principal.role != "senior"` forbid able to discriminate at all; before it, one process-wide `default_role` made every role-conditioned policy always-on or always-off. It is organization-asserted (ADR-057 unchanged: never the parent's claim in the token) and keyed on the *path* rather than the `agent_id`, since the id is written by the delegating parent | Roles do not rotate, expire or attest, and an agent the organization has not written down gets `default_role`. Adding or re-roling an agent needs a file edit and a PEP restart. One residual is refused at boot rather than at request time: an ancestor assigned *less* than its own descendant could mint that descendant, so `_refuse_widening_roles` rejects the shape | Attested roles from an issuer are the real answer; mandates and policy are now issued and published (gaps 7, 25, 26 closed), roles are not, and the path-keyed map is what is available until they are |
-| 21 | **A partitioned PEP cannot shut down, and a timeout does not bound it.** `LeasePool.aclose()` drains in-flight top-ups and then `RELEASE`s, both of which need the ledger. Worse, `asyncio.wait_for` around it does not help: the cancellation lands inside SQLAlchemy's greenlet bridge while asyncpg is blocked on the dead socket, and the driver's own rollback/close needs that socket — measured stuck for 5 minutes against a 5 s bound | Availability on restart, not correctness: the stranded lease is bounded by TTL + S (CH-3) and the control plane's reaper (every TTL/4 since gap 27 closed) reclaims it. An orchestrator's `SIGTERM` grace period also elapses and the PEP is killed anyway, turning a graceful shutdown into CH-3 | Pinned by CH-4's `test_a_partitioned_pep_cannot_shut_down_gracefully`. A fix needs a release path that can abandon its connection |
-| 1 | **TM-22's PEP-side half is open.** TM-19 and TM-20 closed in T-051, TM-21 in T-014, TM-22's reaper side in T-013. Nothing refuses a lease to a PEP whose clock is skewed beyond `S` (`threat-model.md` §5.6), and spec 04's open question 1 is still open | Overspend within the excess-skew window | CH-7, not yet built; `research/lease-plan.md` GAP-C |
 | 6 | **A1 re-verification is manual.** The security rests on biscuit scoping block facts; nothing fails if a library upgrade changes it | Silent collapse of INV-1 on a dependency bump | Partly covered: `tests/security/test_datalog_labels.py` shows an injected `admin(true)` block fact is invisible to the authorizer. Nothing injects `operation`, `scope`, `requested` or `current_depth` — see §6.1 |
 | 14 | **Coverage is reported but never gated.** No `fail_under` in `pyproject.toml`, and CI's `quality` job uploads `coverage.xml` without asserting on it. This page claimed 100% across four packages while the tree measured 98% | The "core stays at 100%" rule is discipline, not a check. It has already slipped once — `agentiam-core` dropped to 96% during T-033 and was caught by hand, not by CI | One line in `[tool.coverage.report]`, plus a per-package floor for `agentiam-core` |
 | 4 | **`mutmut` not yet run.** T-009 asks for ≤10% surviving mutants on `attenuation.py` and `caveats.py` | Coverage says the lines run; mutation says the assertions bite. Untested claim | One run; `evidence-pack.html` states it has not happened |
@@ -210,7 +229,7 @@ The full entries are in `JOURNAL.md` under "the fix queue", with their original 
 
 | Item | What | Done when |
 |---|---|---|
-| 21 | **Run NFR-2 on two machines.** Re-measured on one host with the deployed composition (APICTA-08, ADR-083): 100 RPS enforcement p99 7.995–9.364 ms across three runs, worst past the 8 ms budget, the generator on schedule; at 500 RPS the PEP's bare hop peaked at 331–342 RPS while the stub alone reached 497.5. The tooling for two hosts exists and was checked across a network boundary, not on two machines | `run_load_test.py --role server` on one machine, the printed `--role client` command on another, then `make benchmarks`: `performance.md`'s "NFR-2 across two machines" section fills in |
+| 46 | **Run NFR-2 on two machines.** *(Numbered 21 until 2026-12-05, which duplicated the partitioned-shutdown gap every citation means.)* Re-measured on one host with the deployed composition (APICTA-08, ADR-083): 100 RPS enforcement p99 7.995–9.364 ms across three runs, worst past the 8 ms budget, the generator on schedule; at 500 RPS the PEP's bare hop peaked at 331–342 RPS while the stub alone reached 497.5. The tooling for two hosts exists and was checked across a network boundary, not on two machines | `run_load_test.py --role server` on one machine, the printed `--role client` command on another, then `make benchmarks`: `performance.md`'s "NFR-2 across two machines" section fills in |
 | 23 | **One unexplained integration-job failure** at `ec616d1`, not reproduced in four local runs. `pytest-randomly` is not installed, so `-p no:randomly` does nothing | If it recurs, read the failing test's name from the Actions log first |
 | 30 | **No demo beat shows role discrimination.** Both role-conditioned forbids are enforced, but every agent that can reach `payment_api` holds a senior role | A seeded agent with `payment:initiate` and no senior role is refused with `POLICY_DENIED`, and `DEMO.md` points at it |
 | 33, 34 | Operational, no fix intended: demo tokens expire 8 h after seeding; re-seeding a used volume leaves older generations in the identity tree | Documented in `RUNNING.md` |

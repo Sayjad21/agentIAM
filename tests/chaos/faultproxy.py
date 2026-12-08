@@ -14,8 +14,15 @@ ADR-049, for three reasons that were checked rather than assumed:
   a sidecar reached over HTTP does not.
 
 What it costs is stated plainly: this severs a **TCP** path, not a network. It cannot drop
-individual packets, reorder them, or corrupt them, so CH-6 (packet loss) could not be built
-on it. CH-6 is deferred (`PLAN.md` §21) and CH-4 does not need it.
+individual packets, reorder them, or corrupt them. Two modes added for CH-5 and CH-6 work at
+the level a client can see:
+
+* `LATENCY` delays every chunk in both directions by `delay_s`: a slow ledger (CH-5).
+* `LOSSY` resets the connection instead of delivering a response, with probability `loss`
+  per response, from a seeded generator: packet loss as TCP shows it to a client, a stall that
+  ends in a reset. It drops the *response*, after the request reached the server, because
+  that is the loss that can cost money: a commit that applied and was never acknowledged, so
+  its sender retries it (CH-6).
 
 **The two cut modes are not interchangeable, and the difference is the point.**
 
@@ -40,6 +47,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import random
 from enum import StrEnum, unique
 from typing import TYPE_CHECKING
 
@@ -60,6 +68,8 @@ class FaultMode(StrEnum):
     PASS = "pass"  # noqa: S105
     RESET = "reset"
     BLACKHOLE = "blackhole"
+    LATENCY = "latency"
+    LOSSY = "lossy"
 
 
 class FaultProxy:
@@ -95,6 +105,13 @@ class FaultProxy:
         #: Created lazily in `start()`: an `asyncio.Event` built outside a running loop is
         #: fine on 3.12, but the proxy has no reason to exist before one is running.
         self._gate: asyncio.Event | None = None
+        #: `LATENCY`'s delay per chunk, each way.
+        self.delay_s = 0.25
+        #: `LOSSY`'s chance a response is replaced by a reset.
+        self.loss = 0.10
+        self._rng = random.Random(6)  # noqa: S311 - a reproducible fault, not a secret
+        self.responses_dropped = 0
+        self.chunks_delayed = 0
 
     # -- lifecycle ----------------------------------------------------------------------
 
@@ -192,8 +209,9 @@ class FaultProxy:
         self.mode = mode
         if mode is FaultMode.BLACKHOLE:
             self._gate_ref.clear()
-        else:
+        elif mode is FaultMode.RESET:
             self._drop_established()
+        # LATENCY and LOSSY act per chunk on connections already open as well as new ones.
 
     def heal(self) -> None:
         """Restore forwarding, unfreeze what was mid-flight, and drop what cannot be saved.
@@ -262,6 +280,8 @@ class FaultProxy:
                 await writer.wait_closed()
             return
 
+        if mode in {FaultMode.LATENCY, FaultMode.LOSSY}:
+            mode = FaultMode.PASS  # forwarded; the pumps apply the fault per chunk
         if mode is FaultMode.BLACKHOLE:
             # Accepted, never answered. The client's timeout is the only thing that ends
             # this, which is the whole point of the mode.
@@ -295,7 +315,7 @@ class FaultProxy:
         try:
             await asyncio.gather(
                 self._pump(reader, up_writer, self._gate_ref),
-                self._pump(up_reader, writer, self._gate_ref),
+                self._pump(up_reader, writer, self._gate_ref, response=True, peer=up_writer),
                 return_exceptions=True,
             )
         finally:
@@ -306,9 +326,18 @@ class FaultProxy:
                     side.close()
 
     async def _pump(
-        self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter, gate: asyncio.Event
+        self,
+        reader: asyncio.StreamReader,
+        writer: asyncio.StreamWriter,
+        gate: asyncio.Event,
+        *,
+        response: bool = False,
+        peer: asyncio.StreamWriter | None = None,
     ) -> None:
-        """Copy one direction, stalling on `gate` so a black hole freezes rather than closes."""
+        """Copy one direction, stalling on `gate` so a black hole freezes rather than closes.
+
+        `response` marks the upstream-to-client direction, the one `LOSSY` drops from.
+        """
         try:
             while True:
                 chunk = await reader.read(_CHUNK)
@@ -319,6 +348,21 @@ class FaultProxy:
                 # Awaited *after* the read and *before* the write, so a cut can land in the
                 # middle of a message and the bytes are held rather than dropped.
                 await gate.wait()
+                if self.mode is FaultMode.LATENCY:
+                    self.chunks_delayed += 1
+                    await asyncio.sleep(self.delay_s)
+                if response and self.mode is FaultMode.LOSSY and self._rng.random() < self.loss:
+                    # The server answered; the client never hears it. `abort()`, not
+                    # `close()`, because a reset is immediate. (Switching to it did not stop
+                    # the ADR-095 stall; why this proxy can leave a client on a connection
+                    # that never answers is not established. ADR-095 bounds the PEP's wait
+                    # whatever the cause.)
+                    self.responses_dropped += 1
+                    for side in (writer, peer):
+                        if side is not None:
+                            with contextlib.suppress(Exception):
+                                side.transport.abort()
+                    return
                 writer.write(chunk)
                 await writer.drain()
         except (ConnectionError, asyncio.CancelledError, RuntimeError):

@@ -2,7 +2,7 @@
 .PHONY: help install up down demo-up demo-seed demo-agent demo-mcp demo-conc demo-down demo-reset demo-tamper demo-untamper demo-hijack demo-custody demo-taint logs ps test test-unit \
         test-integration \
         test-e2e chaos lint fmt typecheck check bench cov clean nuke security sbom \
-        benchmarks bench-compare bench-lease-sizing bench-exposure bench-taint evidence
+        benchmarks bench-compare bench-lease-sizing bench-exposure bench-taint bench-lease-model bench-voucher-model bench-witness-journal bench-compromised-pep bench-versus evidence
 
 UV ?= uv
 
@@ -169,13 +169,28 @@ bench-compare: ## AgentIAM vs token exchange and a per-call ledger check (compar
 bench-lease-sizing: ## Fixed vs adaptive lease sizing: refusals, round trips, idle budget held
 	$(UV) run python scripts/run_lease_sizing_benchmark.py
 
-# BC-05. The compromised-PEP experiment: six designs as models over one seeded trace (ADR-089).
+# BC-05. The compromised-PEP experiment: seven designs as models over one seeded trace (ADR-089).
 # No Docker. Writes exposure.json, exposure.md and exposure-curve.svg.
-bench-exposure: ## What a compromised PEP takes under six designs, and what each refuses
+bench-exposure: ## What a compromised PEP takes under seven designs, and what each refuses
 	$(UV) run python scripts/run_exposure_benchmark.py
 
 bench-taint: ## Which injected payees none, lineage and provenance escalate, and the cost (BC-07)
 	$(UV) run python scripts/bench_taint.py
+
+bench-lease-model: ## The lease protocol checked exhaustively, as built and with each guard removed (GAP-B)
+	$(UV) run python scripts/run_lease_model_check.py
+
+bench-voucher-model: ## Spend vouchers checked exhaustively, with each safeguard removed (spec 14 §7)
+	$(UV) run python scripts/run_voucher_model_check.py
+
+bench-witness-journal: ## What the witness's journal costs a payment (ADR-098)
+	$(UV) run python scripts/bench_witness_journal.py
+
+bench-versus: ## AgentIAM against agentgateway and LiteLLM on six faults (ADR-099, needs Docker)
+	$(UV) run python scripts/run_versus.py
+
+bench-compromised-pep: ## A compromised PEP that over-acquires, replays and under-reports, measured (needs Docker)
+	$(UV) run python scripts/run_compromised_pep_experiment.py
 
 evidence: ## Regenerate `docs/evidence/evidence-pack.html` from committed sources (T-055)
 	$(UV) run python scripts/generate_evidence_pack.py

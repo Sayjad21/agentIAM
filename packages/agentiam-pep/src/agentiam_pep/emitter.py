@@ -242,6 +242,11 @@ class DecisionEmitter:
 
     # -- draining -------------------------------------------------------------------
 
+    @property
+    def backlog(self) -> int:
+        """Records buffered and not yet written: the batch being retried, and the queue."""
+        return self._queue.qsize() + (len(self._pending) if self._pending is not None else 0)
+
     async def flush(self) -> None:
         """Write everything currently buffered, giving each batch **one** attempt.
 

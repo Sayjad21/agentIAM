@@ -1,0 +1,19 @@
+# agentgateway's documented global rate limit (traffic-ratelimiting-global): counters in the
+# Envoy rate limit service, backed by Redis, shared by every replica. `failureMode` is left at
+# its default on purpose: what an outage does by default is what is measured. ADR-099.
+binds:
+- port: 3000
+  listeners:
+  - protocol: HTTP
+    routes:
+    - policies:
+        remoteRateLimit:
+          domain: "agentgateway"
+          host: "ratelimit:8081"
+          descriptors:
+          - entries:
+            - key: "path"
+              value: request.path
+            type: "requests"
+      backends:
+      - host: bank:8000

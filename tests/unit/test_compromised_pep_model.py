@@ -22,6 +22,7 @@ from agentiam_core.exposure import Draw, Login, Pool, build_graph
 from scripts.compromised_pep_model import (
     CentralCheck,
     FairShare,
+    IssuerControls,
     LeasePep,
     Leases,
     ModelLedger,
@@ -193,6 +194,34 @@ class TestTheBaselines:
         assert run(b2.attack(1, 2)) == D(2_500)
         assert run(b2.pay(2, D(2_500), 3, reachable=True))
 
+    def test_issuer_controls_check_every_payment_against_the_cards_rolling_limit(
+        self,
+    ) -> None:
+        """B4: a card per PEP, limited to the share per window, under one cardholder."""
+        b4 = IssuerControls(TOTAL, 4, max_fraction=D("0.25"))  # 2,500 per card per hour
+        assert run(b4.pay(0, D(2_000), 0, reachable=True))
+        assert not run(b4.pay(0, D(600), 1, reachable=True))  # 500 left on this card
+        assert run(b4.pay(1, D(600), 2, reachable=True))  # another card, its own limit
+        assert not run(b4.pay(1, D(10), 3, reachable=False))  # nothing without the issuer
+        assert run(b4.pay(0, D(600), 3_601, reachable=True))  # the first payment aged out
+        assert b4.trips == 4  # every payment the issuer was reachable for
+
+    def test_the_cardholder_limit_is_the_pool(self) -> None:
+        b4 = IssuerControls(D(1_000), 2, max_fraction=D(1))
+        assert run(b4.pay(0, D(700), 0, reachable=True))
+        assert not run(b4.pay(1, D(400), 1, reachable=True))
+        assert run(b4.pay(1, D(300), 2, reachable=True))
+
+    def test_a_hijacked_card_takes_its_window_and_nothing_once_frozen(self) -> None:
+        b4 = IssuerControls(TOTAL, 4, max_fraction=D("0.25"))
+        assert run(b4.pay(0, D(1_000), 0, reachable=True))
+        assert run(b4.attack(0, 10)) == D(1_500)
+        assert run(b4.attack(0, 20)) == 0
+        assert run(b4.attack(0, 3_601)) == D(1_000)  # the honest 1,000 aged out
+        run(b4.cut_off(0, 3_602))
+        assert run(b4.attack(0, 7_300)) == 0
+        assert not run(b4.pay(0, D(10), 7_301, reachable=True))
+
     @pytest.mark.parametrize(
         ("capacity", "wants", "shares"),
         [
@@ -235,6 +264,15 @@ class TestTheSimulation:
         assert D(700_000) < demand < D(900_000)
         assert {p.pep for p in a} == {0, 1, 2, 3}
 
+    def test_a_smaller_amount_scale_sends_the_same_demand_in_more_payments(self) -> None:
+        big = D(1_000_000)
+        whole = generate(self.PROFILE, total=big, horizon_s=600, seed=7)
+        tenth = generate(self.PROFILE, total=big, horizon_s=600, seed=7, amount_scale=D("0.1"))
+        assert 8 * len(whole) < len(tenth) < 12 * len(whole)
+        assert {p.amount for p in tenth} <= {a * D("0.1") for a in (50, 100, 250, 500, 1000)}
+        spent = sum((p.amount for p in tenth), start=D(0))
+        assert D(700_000) < spent < D(900_000)  # still 80 % of the pool over the horizon
+
     def test_the_attacked_pep_serves_no_honest_request_once_owned(self) -> None:
         payments = [Payment(t, 0, D(10)) for t in (1, 2, 3)] + [Payment(4, 1, D(10))]
         result = run(
@@ -263,6 +301,8 @@ class TestTheSimulation:
         result = run(simulate(design, payments, scenario, horizon_s=7200))
         assert result.loss <= fraction * TOTAL
         assert design.ledger.committed + design.ledger.leased <= TOTAL
+        card = IssuerControls(TOTAL, 4, max_fraction=fraction)
+        assert run(simulate(card, payments, scenario, horizon_s=7200)).loss <= fraction * TOTAL
 
     def test_no_design_spends_more_than_the_pool(self) -> None:
         payments = generate(self.PROFILE, total=TOTAL, horizon_s=3600, seed=3)
@@ -273,6 +313,7 @@ class TestTheSimulation:
             FairShare(TOTAL, 4, floor=D(500)),
             Leases(TOTAL, 4, D(500)),
             Leases(TOTAL, 4, D(500), max_fraction=D("0.25")),
+            IssuerControls(TOTAL, 4, max_fraction=D("0.25")),
         ):
             result = run(simulate(design, payments, scenario, horizon_s=3600))
             assert result.served_amount + result.loss <= TOTAL, design.name

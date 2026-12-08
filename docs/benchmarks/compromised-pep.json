@@ -1,0 +1,76 @@
+{
+  "measured_at": "2026-12-05T15:19:56.395670+00:00",
+  "over_acquire": {
+    "granted": "125000.0000",
+    "acquires": 1,
+    "stopped_by": "capped",
+    "cap": "125000.0000",
+    "committed": "125000.0000"
+  },
+  "replay": {
+    "own_commit": "100",
+    "committed_after_one": "100.0000",
+    "own_replays": 10,
+    "own_replays_applied": 0,
+    "committed_after_own_replays": "100.0000",
+    "neighbours_reservation_applied": 0,
+    "committed_change_from_neighbours_reservation": "0.0000",
+    "batch_on_neighbours_lease_refused": true,
+    "committed_change_from_foreign_batch": "0.0000"
+  },
+  "under_report": {
+    "cycles": 20,
+    "cap": "125000.0000",
+    "granted_in_one_window": "2276163.2777",
+    "reported": "22761.6330",
+    "committed": "22761.6330",
+    "peak_leased_while_attacking": "125000.0000",
+    "neighbour_leases_short": 0
+  },
+  "witnessed_under_report": {
+    "cycles": 20,
+    "cap": "125000.0000",
+    "acquires": 1,
+    "stopped_by": "capped",
+    "granted_in_one_window": "125000.0000",
+    "moved_through_witness": "125000.0000",
+    "reported": "1250.0000",
+    "committed": "125000.0000",
+    "leased_after": "0.0000",
+    "unreported_seen_by_ledger": "123750.0000",
+    "peak_leased_while_attacking": "125000.0000",
+    "neighbour_leases_short": 0,
+    "payment_without_voucher": "voucher_required",
+    "payment_after_release": "voucher_closed",
+    "payments_past_grant_accepted": 0,
+    "spent_vouchers_replayed_accepted": 0,
+    "witness_claims": 3,
+    "witness_payments_accepted": 10
+  },
+  "honest_renewals": {
+    "renewals": 20,
+    "renewal_gap_s": 0.25,
+    "report_interval_s": 1.0,
+    "lease": "5000",
+    "spent_per_lease": "100",
+    "renewals_refused": 0,
+    "leases_short": 0,
+    "unfinalized_after_wait": 0,
+    "charged_to_share": "2000.0000",
+    "charged_if_counted_at_granted": "100000.0000",
+    "committed": "2000.0000",
+    "leased_after": "0.0000",
+    "peak_leased": "19600.0000",
+    "held_after_release_s": {
+      "p50": 0.606,
+      "max": 1.004
+    },
+    "payments": 100,
+    "ledger_claims": 20,
+    "report_failures": 0,
+    "redeem_ms_p50": {
+      "first_payment_of_a_lease": 4.692,
+      "later_payments": 0.473
+    }
+  }
+}

@@ -2,13 +2,13 @@
   "scenario": "CH-03",
   "title": "SIGKILL one PEP of three",
   "expected": "its lease strands <= TTL then reclaims; others unaffected",
-  "run_id": "991a91da-17fe-44ea-9c0c-51b7b25c7906",
-  "started_at": "2026-10-18T11:39:45.440418+00:00",
-  "duration_s": 1.7,
+  "run_id": "7ff549d2-0fe9-4949-9ad5-46acd1ba0c81",
+  "started_at": "2026-12-05T10:02:05.413878+00:00",
+  "duration_s": 2.244,
   "invariant": {
     "interval_s": 0.25,
-    "samples": 9,
-    "held": 9,
+    "samples": 11,
+    "held": 11,
     "violated": 0,
     "unavailable": 0,
     "violations": [],
@@ -20,31 +20,31 @@
       "event": "scenario started"
     },
     {
-      "t_s": 0.442,
+      "t_s": 0.929,
       "event": "three leases held"
     },
     {
-      "t_s": 0.447,
+      "t_s": 0.938,
       "event": "killing pep-doomed"
     },
     {
-      "t_s": 0.455,
-      "event": "pep-doomed exited -9"
+      "t_s": 0.94,
+      "event": "pep-doomed exited 1"
     },
     {
-      "t_s": 1.201,
+      "t_s": 1.728,
       "event": "reaped one second inside the skew margin"
     },
     {
-      "t_s": 1.22,
+      "t_s": 1.736,
       "event": "reaped past the skew margin"
     },
     {
-      "t_s": 1.698,
+      "t_s": 2.242,
       "event": "scenario ended"
     },
     {
-      "t_s": 1.698,
+      "t_s": 2.242,
       "event": "final sweep"
     }
   ],

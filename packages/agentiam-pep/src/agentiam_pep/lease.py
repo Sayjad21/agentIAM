@@ -38,6 +38,8 @@ class LocalLease:
     remaining_local: Decimal
     expires_at: datetime
     state: LeaseState
+    #: The lease's spend voucher, for a witnessed budget (spec 14 §3); `None` otherwise.
+    voucher: str | None = None
 
 
 @dataclass(frozen=True)

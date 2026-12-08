@@ -1,0 +1,21 @@
+# LiteLLM as its production guide configures several instances: Redis for coordination
+# (REDIS_HOST, read by the image too), Postgres for keys and spend. The response cache is left
+# off: a cached answer never reaches the bank, so it is not a payment. Every budget setting is
+# left at its default. A call asks for max_tokens 100 and the bank reports exactly that, priced
+# at 0.01 an output token and nothing for input: 1.0 of a key's budget, known before the call.
+# ADR-099.
+model_list:
+  - model_name: pay
+    litellm_params:
+      model: openai/pay
+      api_base: http://bank:8000/v1
+      api_key: sk-bank
+    model_info:
+      input_cost_per_token: 0.0
+      output_cost_per_token: 0.01
+router_settings:
+  routing_strategy: simple-shuffle
+  redis_host: os.environ/REDIS_HOST
+  redis_port: os.environ/REDIS_PORT
+general_settings:
+  master_key: os.environ/LITELLM_MASTER_KEY

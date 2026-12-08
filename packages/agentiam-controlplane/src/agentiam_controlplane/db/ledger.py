@@ -39,7 +39,7 @@ from datetime import datetime, timedelta
 from decimal import Decimal
 from typing import Any
 
-from sqlalchemy import select, text
+from sqlalchemy import func, select, text
 from sqlalchemy.engine import Result
 from sqlalchemy.exc import DBAPIError, NoResultFound
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -159,14 +159,19 @@ async def acquire(
             and for a PEP login also at most its remaining share (spec 04 §18.3).
         pep_id: Which PEP instance is asking — a label; the ledger records the login too.
         ttl: How long the lease lives. Must be in `(0, 1 hour]` (spec 04 §18.1 rule 4).
-        now: The caller's instant; `expires_at` is `now + ttl`. Refused if it is more than
-            `SKEW_ALLOWANCE` ahead of the ledger's own clock.
+        now: The caller's instant. For a PEP login it is not used: the ledger stamps
+            `granted_at` and `expires_at = granted_at + ttl` on its own clock (spec 04 §9.4,
+            migration `0016`), and the PEP counts the lease from when it asked
+            (`LeaseGrant.on_local_clock`). The schema owner's lease is stamped `now`, which
+            is how tests place one in time.
         agent_id: Draw from this agent's **allocation** instead of the shared pool. `None`
             — the default and spec 04 §13's default mode — means the pool row itself, so
             every sibling competes for one balance.
 
     Returns:
-        The new lease, as the ledger stored it. Not attached to `session`.
+        The new lease, as the ledger stored it. Not attached to `session`. For a witnessed
+        budget its `voucher` is set: the plaintext the PEP sends to the witness (spec 14 §3),
+        which the ledger returns this once and never stores.
 
     Raises:
         LeaseCappedError: The pool has budget, but this login has drawn its share for
@@ -174,7 +179,7 @@ async def acquire(
         LeaseUnavailableError: `grant <= 0` — nothing left to give — or the mandate has
             expired (spec 04 §18.5, migration `0013`).
         NoResultFound: No budget row for this mandate and dimension (or allocation).
-        DBAPIError: The ledger refused the call — a `ttl` or clock outside the bound, or a
+        DBAPIError: The ledger refused the call — a `ttl` outside the bound, no clock, or a
             login that is not allowed to acquire.
     """
     async with session.begin():
@@ -220,6 +225,9 @@ async def acquire(
         expires_at=row.o_expires_at,
         state=LeaseState.ACTIVE.value,
         holder=row.o_holder,
+        redeemed=Decimal("0"),
+        # Spec 14 §3: returned once, for a witnessed budget; the ledger keeps only its hash.
+        voucher=row.o_voucher,
     )
 
 
@@ -244,14 +252,21 @@ async def release(session: AsyncSession, *, lease_id: uuid.UUID) -> bool:
         )
 
 
-async def reap(session: AsyncSession, *, now: datetime) -> list[uuid.UUID]:
+async def reap(session: AsyncSession, *, now: datetime | None = None) -> list[uuid.UUID]:
     """`REAP` — spec 04 §4.6. One full pass; returns the ids of leases reclaimed.
 
     Only reclaims leases past `expires_at + S`, not bare `expires_at` — spec 04 §9's
     clock-skew margin. Reclaiming early can return budget to the pool and re-issue it
     while a lagging PEP still believes its lease is live (spec 04 §9, measured).
+
+    Args:
+        session: A session on the ledger's owner login.
+        now: The instant to reap at. `None`, which the deployed reaper uses, is the ledger's
+            own clock: the clock a PEP login's `expires_at` is stamped on (spec 04 §9.4). A
+            test passes one to move time; the control plane's clock is a third clock and is
+            not used.
     """
-    cutoff = now - SKEW_ALLOWANCE
+    cutoff = (func.clock_timestamp() if now is None else now) - SKEW_ALLOWANCE
     async with session.begin():
         result = await session.execute(
             select(LeaseRow.id).where(

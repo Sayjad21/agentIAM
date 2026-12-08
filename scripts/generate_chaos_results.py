@@ -8,9 +8,8 @@ Which is only true if the table cannot drift from the runs. So the JSON files un
 `docs/benchmarks/chaos/` are the artifact and this file renders them; the Markdown is
 never edited by hand, and the header says so to whoever opens it next.
 
-The five deferred scenarios are printed too, as **not run**, with their deferral reason.
-A results table listing five of twelve rows and saying nothing about the other seven
-invites the reader to assume they passed.
+A scenario with no result file is printed too, as **not run**: a results table that left
+a row out would invite the reader to assume it passed. Since 2026-12-05 all twelve run.
 
 `--check` re-renders and exits non-zero if the committed Markdown differs, so CI can catch
 a results file that was edited by hand or left stale after a run.
@@ -31,8 +30,8 @@ _REPO_ROOT: Final = Path(__file__).resolve().parents[1]
 _RESULTS_DIR: Final = _REPO_ROOT / "docs" / "benchmarks" / "chaos"
 _OUTPUT: Final = _REPO_ROOT / "docs" / "benchmarks" / "chaos-results.md"
 
-#: `PLAN.md` §13.2's twelve, and which of them T-052 is scoped to run. The five in scope
-#: come from `ROADMAP.md` line 287; the rest are deferred in `PLAN.md` §21 item 10.
+#: `PLAN.md` §13.2's twelve, and whether each is built. All twelve are since the research
+#: sprint of 2026-12-05; the flag stays so a scenario retired later is shown as not run.
 SCENARIOS: Final[list[tuple[str, str, str, bool]]] = [
     (
         "CH-1",
@@ -40,7 +39,7 @@ SCENARIOS: Final[list[tuple[str, str, str, bool]]] = [
         "PEPs spend leases, then fail closed; recovery is clean; invariant holds",
         True,
     ),
-    ("CH-2", "Kill Redis for 30 s", "revocation falls back to pull; leases unaffected", False),
+    ("CH-2", "Kill Redis for 30 s", "revocation falls back to pull; leases unaffected", True),
     (
         "CH-3",
         "SIGKILL one PEP of three",
@@ -48,19 +47,19 @@ SCENARIOS: Final[list[tuple[str, str, str, bool]]] = [
         True,
     ),
     ("CH-4", "Partition PEP<->ledger", "bounded spend, then fail closed", True),
-    ("CH-5", "500 ms latency on the ledger", "top-ups slow, decisions unaffected", False),
-    ("CH-6", "Packet loss 10%", "retries with backoff; no double-spend", False),
+    ("CH-5", "500 ms latency on the ledger", "top-ups slow, decisions unaffected", True),
+    ("CH-6", "Packet loss 10%", "retries with backoff; no double-spend", True),
     (
         "CH-7",
         "Clock skew +60 s on one PEP",
         "tolerance honoured; no spurious denials or expiries",
-        False,
+        True,
     ),
     ("CH-8", "Ollama down", "template fallback; no hot-path impact", True),
-    ("CH-9", "Embedding service down", "strict scopes escalate, log-only allows", False),
+    ("CH-9", "Embedding service down", "strict scopes escalate, log-only allows", True),
     ("CH-10", "Rolling restart under load", "zero dropped requests; invariant holds", True),
-    ("CH-11", "Postgres connection-pool exhaustion", "graceful 503; fail closed", False),
-    ("CH-12", "Disk full on the audit ledger", "requests denied; alert raised", False),
+    ("CH-11", "Postgres connection-pool exhaustion", "graceful 503; fail closed", True),
+    ("CH-12", "Disk full on the audit ledger", "requests denied; alert raised", True),
 ]
 
 _HEADER: Final = """<!--
@@ -73,11 +72,12 @@ _HEADER: Final = """<!--
 
 # Chaos results
 
-`PLAN.md` §13.2 defines twelve scenarios. **T-052 is scoped to five** — CH-1, CH-3, CH-4,
-CH-8 and CH-10 (`ROADMAP.md` line 287); the other seven are deferred in `PLAN.md` §21 item
-10, with "nightly CI after submission" as their resumption trigger. They are listed below as
-*not run* rather than omitted, because a table showing five rows and no mention of the rest
-reads as twelve passes to anyone skimming it.
+`PLAN.md` §13.2 defines twelve scenarios. T-052 built five (CH-1, CH-3, CH-4, CH-8, CH-10);
+the research sprint of 2026-12-05 built the other seven (`research/lease-plan.md` GAP-F). CH-7
+also runs against migration `0015`, the clock rule it found wrong, as `CH-07-before`, and
+CH-6 without the fix it prompted (ADR-094) as `CH-06-before`, so each fix is a measurement and
+not an assertion. CH-9's expectation is **not met by design**: drift
+fails open while the embedding service is down (spec 09 §5), and its notes say so.
 
 The **invariant checker (T-016) runs as a sidecar throughout every scenario**, sweeping the
 ledger on a timer. It records three outcomes per sweep, not two: *held*, *violated*, and

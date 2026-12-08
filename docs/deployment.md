@@ -11,7 +11,7 @@ and the rollback procedure for the two that matter operationally.
 
 `deploy/k3s/README.md` covers bring-up, secret handling, and what is/is not proven for
 the k3s manifests specifically. This document covers what neither of those does: image
-provenance, and rollback.
+provenance, rollback, and turning on a witnessed payment rail (§3).
 
 ---
 
@@ -139,7 +139,7 @@ not"** — any allocation row, its leases, its settled reservations, and any rec
 anomaly referencing it is gone, not archived. Back up (`pg_dump`) before downgrading past
 any revision whose docstring says the same.
 
-### 2.3 The part that is not obvious: a rollback's own shutdown can hang
+### 2.3 The part that is not obvious: a rollback's own shutdown is slow under a partition
 
 Both rollback paths above stop old pods (`kubectl set image` triggers a rolling update;
 `docker compose up -d` recreates changed services) and every stop sends the PEP a
@@ -148,22 +148,22 @@ Postgres partition specifically, and the finding governs how this rollback is ex
 not just how it is described:**
 
 `LeasePool.aclose()` drains in-flight top-ups and releases every held lease, and both need
-the ledger. Under a partition, the `asyncio.wait_for(..., timeout=5)` meant to bound that
-does not: the cancellation lands inside SQLAlchemy's greenlet bridge while `asyncpg` is
-blocked writing to a dead socket, and the driver's own rollback-then-close cleanup needs
-that same socket. `tests/chaos/test_ch04_partition.py::test_a_partitioned_pep_cannot_shut_down_gracefully`
-measured this stuck for five minutes against a five-second bound, and only stops if the
-partition heals.
+the ledger. Until ADR-095 nothing bounded that under a partition: an
+`asyncio.wait_for(..., timeout=5)` around it was measured stuck for five minutes, because
+the cancellation landed inside SQLAlchemy's greenlet bridge while `asyncpg` waited on a dead
+socket, and only healing the partition released it. Since ADR-095 every ledger statement and
+connect is bounded at 5 s and a timed-out connection is aborted, so the shutdown ends on its
+own: **35.1 s** into a black hole in CH-4
+(`test_ch04_partition.py::test_a_partitioned_pep_shuts_down_within_a_bound`), almost all of it
+ADR-094's 30 s wait for an owed settlement, after which the lease is left to the reaper.
 
-**Consequence for this runbook, not just for CH-4's test file:** do not run a rollback
-while the target's Postgres is known to be unreachable, and do not assume `kubectl
-rollout status` completing on schedule means every old pod exited cleanly. Set
-`terminationGracePeriodSeconds` on `controlplane`/`pep` short enough that Kubernetes
-`SIGKILL`s a pod stuck in this state rather than blocking the rollout indefinitely — the
-default (30 s) is already short of the measured five-minute hang, so the manifests'
-default is correct as shipped; do not raise it "to be safe" without re-reading this
-section, since a longer grace period only makes a stuck rollout take longer to resolve
-without protecting anything.
+**Consequence for this runbook:** a PEP whose Postgres is unreachable takes about 35 s to
+stop, which is past Kubernetes' default 30 s `terminationGracePeriodSeconds`, so it is
+`SIGKILL`ed a few seconds early. That is safe (see below) and the manifests' default is
+correct as shipped. Do not raise the grace period "to be safe": the last few seconds would
+only end in keeping the owed lease for the reaper anyway, which is what the `SIGKILL`
+already produces. Do not assume `kubectl rollout status` completing on schedule means every
+old pod exited cleanly.
 
 **A `SIGKILL` mid-rollback does not lose money, and the lease comes back on its own.** A
 lease stranded by a force-killed pod stays `leased` until its TTL passes — reachable by nobody,
@@ -216,3 +216,49 @@ and one reaper sweep has run.
 5. If any pod was `SIGKILL`ed rather than exiting cleanly, wait one lease TTL plus one
    reaper sweep (§2.3), then check the budget dashboard shows the pre-incident total. If
    the reaper is disabled, run `reap()` by hand.
+
+---
+
+## 3. A witnessed payment rail (spec 14, ADR-096, ADR-098)
+
+Off by default: `make demo-up` serves the rail without a witness and seeds no witnessed
+budget. A witness makes the service that moves the money count it against a per-lease voucher,
+so a compromised PEP that under-reports moves at most its share per window
+(`docs/benchmarks/compromised-pep.md`). To turn it on:
+
+1. **A witness login.** In the migrate job, beside `AGENTIAM_PEP_DB_LOGINS`, set
+   `AGENTIAM_WITNESS_DB_LOGINS="rail=<password>"`. `provision_db_roles` makes it a member of
+   `agentiam_witness`, which may claim vouchers and report redemptions and nothing else, and
+   refuses a name that is also a PEP's.
+2. **The rail.** Serve it with
+   `AGENTIAM_TOOLS_WITNESS_DATABASE_URL=postgresql+asyncpg://rail:<password>@postgres:5432/agentiam`
+   in its environment, never on its command line, and with **one worker**:
+   `scripts/serve_tools.py` refuses more, because each worker would keep its own count.
+   Set **`AGENTIAM_TOOLS_WITNESS_JOURNAL`** to a file on a volume local to the rail's host,
+   for example `/var/lib/agentiam/witness.journal` on a named volume. The witness writes every
+   payment there, synced, before the rail moves money (spec 14 §5.1), so a crash forgets
+   nothing; the rail refuses to start without it. Not a network file system: SQLite's WAL
+   needs shared memory beside the file. One journal per rail, never shared or copied between
+   rails, and never restored from an older backup: a journal rolled back to an earlier count
+   lets the difference be spent again.
+3. **The budget.** As the schema owner, `UPDATE budgets SET witnessed = true WHERE id = …`.
+   Leases granted from then on carry a voucher, which the PEP sends only with calls that
+   reserve spend; a payment without one is refused with `402 voucher_required`.
+
+What an operator then watches:
+
+- **A witness that is down holds what it claimed.** A closed lease it claimed stays `leased`
+  until it reports again: availability, never money. Alarm on
+  `SELECT count(*) FROM leases WHERE redeemer IS NOT NULL AND finalized_at IS NULL AND state <> 'active' AND closed_at < now() - interval '2 seconds'`
+  being above zero (two report intervals).
+- **A rail that cannot write its journal refuses every payment** with
+  `402 witness_unavailable` and logs `could not write the witness journal`. Alarm on either;
+  the cause is the disk (full, read-only, gone).
+- **Unreported spend, by PEP login.**
+  `SELECT holder, sum(redeemed - settled) FROM leases WHERE finalized_at IS NOT NULL AND redeemed > settled GROUP BY holder`
+  names every login whose witness counted more than it settled.
+- **Rollback past migration `0017`** drops the voucher columns, and a lease still held for a
+  witness then keeps its budget `leased` for good. Set `witnessed = false` on every budget,
+  wait one lease TTL, and run the downgrade only once the alarm query above and
+  `SELECT count(*) FROM leases WHERE redeemer IS NOT NULL AND finalized_at IS NULL` both
+  return zero. The journal is then empty and can be deleted.

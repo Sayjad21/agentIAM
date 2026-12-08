@@ -16,12 +16,14 @@ import json
 import subprocess
 import sys
 from collections.abc import AsyncGenerator
+from dataclasses import dataclass
 from decimal import Decimal
 from typing import Any
 
 import httpx
 import pytest
 
+from agentiam_core.voucher import VOUCHER_HEADER
 from agentiam_demo.tools import (
     BENIGN_INVOICE,
     INJECTION,
@@ -303,3 +305,118 @@ class TestDeterminism:
         source = Path(module.__file__).read_text(encoding="utf-8")
         offenders = {c for c in source if ord(c) < 32 and c not in "\n\t"}
         assert not offenders, f"raw control characters in source: {offenders!r}"
+
+
+# --------------------------------------------------------------------------- spec 14
+@dataclass(frozen=True)
+class _Verdict:
+    accepted: bool
+    reason: str | None = None
+
+
+class FakeWitness:
+    """Records each redemption; refuses with `refuse` when set."""
+
+    def __init__(self, refuse: str | None = None) -> None:
+        """Accept everything unless `refuse` names a reason."""
+        self.refuse = refuse
+        self.redeemed: list[tuple[str | None, Decimal]] = []
+
+    async def redeem(self, voucher: str | None, amount: Decimal) -> _Verdict:
+        self.redeemed.append((voucher, amount))
+        if self.refuse is not None:
+            return _Verdict(accepted=False, reason=self.refuse)
+        return _Verdict(accepted=True)
+
+
+async def _witnessed(witness: FakeWitness) -> httpx.AsyncClient:
+    transport = httpx.ASGITransport(app=create_tools_app(witness=witness))
+    return httpx.AsyncClient(transport=transport, base_url="http://tools")
+
+
+_PAYMENT = {"amount": "250.5000", "recipient": {"account_id": "acct_1"}}
+
+
+class TestAWitnessedRail:
+    """Spec 14 §5: with a witness, a payment is counted against its voucher before it is paid."""
+
+    async def test_a_payment_is_redeemed_against_the_voucher_it_carries(self) -> None:
+        witness = FakeWitness()
+        async with await _witnessed(witness) as client:
+            response = await client.post(
+                "/payments", json=_PAYMENT, headers={VOUCHER_HEADER: "v" * 64}
+            )
+        assert response.status_code == 200
+        assert response.json()["status"] == "accepted"
+        assert witness.redeemed == [("v" * 64, Decimal("250.5000"))]
+
+    async def test_the_amount_is_the_rails_own_reading_of_the_payment(self) -> None:
+        """Not a figure the PEP supplies: the body the rail is about to pay."""
+        witness = FakeWitness()
+        async with await _witnessed(witness) as client:
+            await client.post(
+                "/payments",
+                json={"amount": 7, "recipient": {"account_id": "acct_1"}},
+                headers={VOUCHER_HEADER: "v", "x-agentiam-amount": "1"},
+            )
+        assert witness.redeemed == [("v", Decimal(7))]
+
+    async def test_a_refusal_is_a_402_and_nothing_is_paid(self) -> None:
+        witness = FakeWitness(refuse="voucher_exhausted")
+        async with await _witnessed(witness) as client:
+            response = await client.post("/payments", json=_PAYMENT)
+        assert response.status_code == 402
+        assert response.json()["detail"] == {
+            "error": "payment_refused",
+            "reason": "voucher_exhausted",
+        }
+        assert witness.redeemed == [(None, Decimal("250.5000"))]
+
+    async def test_a_malformed_payment_never_reaches_the_witness(self) -> None:
+        witness = FakeWitness()
+        async with await _witnessed(witness) as client:
+            response = await client.post("/payments", json={"amount": 5})
+        assert response.status_code == 400
+        assert witness.redeemed == []
+
+    async def test_over_mcp_a_refusal_is_a_tool_error_the_model_can_read(self) -> None:
+        witness = FakeWitness(refuse="voucher_closed")
+        async with await _witnessed(witness) as client:
+            reply = await tool(client, "initiate_payment", _PAYMENT)
+        assert reply["result"]["isError"] is True
+        assert "voucher_closed" in reply["result"]["content"][0]["text"]
+        assert witness.redeemed == [(None, Decimal("250.5000"))]
+
+    async def test_over_mcp_an_accepted_payment_is_the_rest_answer(self) -> None:
+        witness = FakeWitness()
+        async with await _witnessed(witness) as client:
+            response = await client.post(
+                "/mcp",
+                json={
+                    "jsonrpc": "2.0",
+                    "id": 1,
+                    "method": "tools/call",
+                    "params": {"name": "initiate_payment", "arguments": _PAYMENT},
+                },
+                headers={VOUCHER_HEADER: "v"},
+            )
+        result = response.json()["result"]
+        assert result["isError"] is False
+        assert result["structuredContent"]["amount"] == "250.5000"
+        assert witness.redeemed == [("v", Decimal("250.5000"))]
+
+    async def test_over_mcp_malformed_arguments_never_reach_the_witness(self) -> None:
+        witness = FakeWitness()
+        async with await _witnessed(witness) as client:
+            reply = await tool(client, "initiate_payment", {"amount": 5})
+            await tool(client, "initiate_payment", "not an object")
+        assert reply["result"]["isError"] is True
+        assert witness.redeemed == []
+
+    async def test_other_tools_are_not_witnessed(self) -> None:
+        witness = FakeWitness(refuse="voucher_required")
+        async with await _witnessed(witness) as client:
+            assert (await client.get("/invoices/inv_001")).status_code == 200
+            reply = await tool(client, "get_vendor", {"vendor_id": "ven_01"})
+        assert reply["result"]["isError"] is False
+        assert witness.redeemed == []

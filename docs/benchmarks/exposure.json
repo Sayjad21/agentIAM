@@ -32,7 +32,17 @@
       9,
       10
     ],
-    "doorman_refresh_s": 30.0
+    "doorman_refresh_s": 30.0,
+    "rate_sweep": {
+      "demand": 0.1,
+      "horizon_s": 3600.0,
+      "share": "0.1",
+      "seeds": [
+        1,
+        2,
+        3
+      ]
+    }
   },
   "profiles": [
     {
@@ -71,49 +81,85 @@
       "key": "b1",
       "name": "B1 central check per call",
       "waits_on_ledger": true,
-      "share": null
+      "share": null,
+      "family": "baseline"
     },
     {
       "key": "b2",
       "name": "B2 static split",
       "waits_on_ledger": false,
-      "share": null
+      "share": null,
+      "family": "baseline"
     },
     {
       "key": "doorman",
       "name": "Doorman fair-share leases",
       "waits_on_ledger": false,
-      "share": null
+      "share": null,
+      "family": "baseline"
     },
     {
       "key": "b3",
       "name": "B3 leases, no share",
       "waits_on_ledger": false,
-      "share": null
+      "share": null,
+      "family": "baseline"
     },
     {
       "key": "agentiam-0.05",
       "name": "AgentIAM, share 5%",
       "waits_on_ledger": false,
-      "share": "0.05"
+      "share": "0.05",
+      "family": "agentiam"
     },
     {
       "key": "agentiam-0.1",
       "name": "AgentIAM, share 10%",
       "waits_on_ledger": false,
-      "share": "0.1"
+      "share": "0.1",
+      "family": "agentiam"
     },
     {
       "key": "agentiam-0.25",
       "name": "AgentIAM, share 25%",
       "waits_on_ledger": false,
-      "share": "0.25"
+      "share": "0.25",
+      "family": "agentiam"
     },
     {
       "key": "agentiam-0.5",
       "name": "AgentIAM, share 50%",
       "waits_on_ledger": false,
-      "share": "0.5"
+      "share": "0.5",
+      "family": "agentiam"
+    },
+    {
+      "key": "b4-0.05",
+      "name": "B4 issuer per call, card limit 5%",
+      "waits_on_ledger": true,
+      "share": "0.05",
+      "family": "issuer"
+    },
+    {
+      "key": "b4-0.1",
+      "name": "B4 issuer per call, card limit 10%",
+      "waits_on_ledger": true,
+      "share": "0.1",
+      "family": "issuer"
+    },
+    {
+      "key": "b4-0.25",
+      "name": "B4 issuer per call, card limit 25%",
+      "waits_on_ledger": true,
+      "share": "0.25",
+      "family": "issuer"
+    },
+    {
+      "key": "b4-0.5",
+      "name": "B4 issuer per call, card limit 50%",
+      "waits_on_ledger": true,
+      "share": "0.5",
+      "family": "issuer"
     }
   ],
   "results": {
@@ -413,6 +459,154 @@
           "min": 0.6607,
           "max": 0.718
         }
+      },
+      "b4-0.05": {
+        "refused": {
+          "mean": 0.0,
+          "min": 0.0,
+          "max": 0.0
+        },
+        "trips_per_pep_hour": {
+          "mean": 56.915625,
+          "min": 55.84375,
+          "max": 59.125
+        },
+        "outage_refused": {
+          "mean": 1.0,
+          "min": 1.0,
+          "max": 1.0
+        },
+        "loss_900": {
+          "mean": 0.03106,
+          "min": 0.0244,
+          "max": 0.0389
+        },
+        "loss_3600": {
+          "mean": 0.0499,
+          "min": 0.0495,
+          "max": 0.05
+        },
+        "loss_7200": {
+          "mean": 0.0999,
+          "min": 0.0995,
+          "max": 0.1
+        },
+        "loss_14400": {
+          "mean": 0.1999,
+          "min": 0.1995,
+          "max": 0.2
+        }
+      },
+      "b4-0.1": {
+        "refused": {
+          "mean": 0.0,
+          "min": 0.0,
+          "max": 0.0
+        },
+        "trips_per_pep_hour": {
+          "mean": 56.915625,
+          "min": 55.84375,
+          "max": 59.125
+        },
+        "outage_refused": {
+          "mean": 1.0,
+          "min": 1.0,
+          "max": 1.0
+        },
+        "loss_900": {
+          "mean": 0.08106,
+          "min": 0.0744,
+          "max": 0.0889
+        },
+        "loss_3600": {
+          "mean": 0.0999,
+          "min": 0.0995,
+          "max": 0.1
+        },
+        "loss_7200": {
+          "mean": 0.1999,
+          "min": 0.1995,
+          "max": 0.2
+        },
+        "loss_14400": {
+          "mean": 0.3999,
+          "min": 0.3995,
+          "max": 0.4
+        }
+      },
+      "b4-0.25": {
+        "refused": {
+          "mean": 0.0,
+          "min": 0.0,
+          "max": 0.0
+        },
+        "trips_per_pep_hour": {
+          "mean": 56.915625,
+          "min": 55.84375,
+          "max": 59.125
+        },
+        "outage_refused": {
+          "mean": 1.0,
+          "min": 1.0,
+          "max": 1.0
+        },
+        "loss_900": {
+          "mean": 0.23106,
+          "min": 0.2244,
+          "max": 0.2389
+        },
+        "loss_3600": {
+          "mean": 0.2499,
+          "min": 0.2495,
+          "max": 0.25
+        },
+        "loss_7200": {
+          "mean": 0.4999,
+          "min": 0.4995,
+          "max": 0.5
+        },
+        "loss_14400": {
+          "mean": 0.64742,
+          "min": 0.6088,
+          "max": 0.6803
+        }
+      },
+      "b4-0.5": {
+        "refused": {
+          "mean": 0.0,
+          "min": 0.0,
+          "max": 0.0
+        },
+        "trips_per_pep_hour": {
+          "mean": 56.915625,
+          "min": 55.84375,
+          "max": 59.125
+        },
+        "outage_refused": {
+          "mean": 1.0,
+          "min": 1.0,
+          "max": 1.0
+        },
+        "loss_900": {
+          "mean": 0.48106,
+          "min": 0.4744,
+          "max": 0.4889
+        },
+        "loss_3600": {
+          "mean": 0.4999,
+          "min": 0.4995,
+          "max": 0.5
+        },
+        "loss_7200": {
+          "mean": 0.72173,
+          "min": 0.6907,
+          "max": 0.748
+        },
+        "loss_14400": {
+          "mean": 0.72173,
+          "min": 0.6907,
+          "max": 0.748
+        }
       }
     },
     "skewed": {
@@ -710,6 +904,154 @@
           "mean": 0.71278,
           "min": 0.6714,
           "max": 0.7364
+        }
+      },
+      "b4-0.05": {
+        "refused": {
+          "mean": 0.036914,
+          "min": 0.015749,
+          "max": 0.078486
+        },
+        "trips_per_pep_hour": {
+          "mean": 57.08125,
+          "min": 54.53125,
+          "max": 60.0625
+        },
+        "outage_refused": {
+          "mean": 1.0,
+          "min": 1.0,
+          "max": 1.0
+        },
+        "loss_900": {
+          "mean": 0.01669,
+          "min": 0.0076,
+          "max": 0.0279
+        },
+        "loss_3600": {
+          "mean": 0.04997,
+          "min": 0.0498,
+          "max": 0.05
+        },
+        "loss_7200": {
+          "mean": 0.09997,
+          "min": 0.0998,
+          "max": 0.1
+        },
+        "loss_14400": {
+          "mean": 0.19997,
+          "min": 0.1998,
+          "max": 0.2
+        }
+      },
+      "b4-0.1": {
+        "refused": {
+          "mean": 0.0,
+          "min": 0.0,
+          "max": 0.0
+        },
+        "trips_per_pep_hour": {
+          "mean": 57.08125,
+          "min": 54.53125,
+          "max": 60.0625
+        },
+        "outage_refused": {
+          "mean": 1.0,
+          "min": 1.0,
+          "max": 1.0
+        },
+        "loss_900": {
+          "mean": 0.06385,
+          "min": 0.0492,
+          "max": 0.0779
+        },
+        "loss_3600": {
+          "mean": 0.09997,
+          "min": 0.0998,
+          "max": 0.1
+        },
+        "loss_7200": {
+          "mean": 0.19997,
+          "min": 0.1998,
+          "max": 0.2
+        },
+        "loss_14400": {
+          "mean": 0.39997,
+          "min": 0.3998,
+          "max": 0.4
+        }
+      },
+      "b4-0.25": {
+        "refused": {
+          "mean": 0.0,
+          "min": 0.0,
+          "max": 0.0
+        },
+        "trips_per_pep_hour": {
+          "mean": 57.08125,
+          "min": 54.53125,
+          "max": 60.0625
+        },
+        "outage_refused": {
+          "mean": 1.0,
+          "min": 1.0,
+          "max": 1.0
+        },
+        "loss_900": {
+          "mean": 0.21385,
+          "min": 0.1992,
+          "max": 0.2279
+        },
+        "loss_3600": {
+          "mean": 0.24997,
+          "min": 0.2498,
+          "max": 0.25
+        },
+        "loss_7200": {
+          "mean": 0.49997,
+          "min": 0.4998,
+          "max": 0.5
+        },
+        "loss_14400": {
+          "mean": 0.68922,
+          "min": 0.6603,
+          "max": 0.7053
+        }
+      },
+      "b4-0.5": {
+        "refused": {
+          "mean": 0.0,
+          "min": 0.0,
+          "max": 0.0
+        },
+        "trips_per_pep_hour": {
+          "mean": 57.08125,
+          "min": 54.53125,
+          "max": 60.0625
+        },
+        "outage_refused": {
+          "mean": 1.0,
+          "min": 1.0,
+          "max": 1.0
+        },
+        "loss_900": {
+          "mean": 0.46385,
+          "min": 0.4492,
+          "max": 0.4779
+        },
+        "loss_3600": {
+          "mean": 0.49997,
+          "min": 0.4998,
+          "max": 0.5
+        },
+        "loss_7200": {
+          "mean": 0.74278,
+          "min": 0.7014,
+          "max": 0.7664
+        },
+        "loss_14400": {
+          "mean": 0.74278,
+          "min": 0.7014,
+          "max": 0.7664
         }
       }
     },
@@ -1009,7 +1351,187 @@
           "min": 0.7679,
           "max": 0.8103
         }
+      },
+      "b4-0.05": {
+        "refused": {
+          "mean": 0.3236,
+          "min": 0.299911,
+          "max": 0.34236
+        },
+        "trips_per_pep_hour": {
+          "mean": 57.15625,
+          "min": 54.5625,
+          "max": 59.28125
+        },
+        "outage_refused": {
+          "mean": 1.0,
+          "min": 1.0,
+          "max": 1.0
+        },
+        "loss_900": {
+          "mean": 0.03813,
+          "min": 0.0345,
+          "max": 0.0419
+        },
+        "loss_3600": {
+          "mean": 0.04999,
+          "min": 0.0499,
+          "max": 0.05
+        },
+        "loss_7200": {
+          "mean": 0.09999,
+          "min": 0.0999,
+          "max": 0.1
+        },
+        "loss_14400": {
+          "mean": 0.19999,
+          "min": 0.1999,
+          "max": 0.2
+        }
+      },
+      "b4-0.1": {
+        "refused": {
+          "mean": 0.261669,
+          "min": 0.236045,
+          "max": 0.281915
+        },
+        "trips_per_pep_hour": {
+          "mean": 57.15625,
+          "min": 54.5625,
+          "max": 59.28125
+        },
+        "outage_refused": {
+          "mean": 1.0,
+          "min": 1.0,
+          "max": 1.0
+        },
+        "loss_900": {
+          "mean": 0.08813,
+          "min": 0.0845,
+          "max": 0.0919
+        },
+        "loss_3600": {
+          "mean": 0.09999,
+          "min": 0.0999,
+          "max": 0.1
+        },
+        "loss_7200": {
+          "mean": 0.19999,
+          "min": 0.1999,
+          "max": 0.2
+        },
+        "loss_14400": {
+          "mean": 0.39999,
+          "min": 0.3999,
+          "max": 0.4
+        }
+      },
+      "b4-0.25": {
+        "refused": {
+          "mean": 0.075876,
+          "min": 0.04445,
+          "max": 0.10058
+        },
+        "trips_per_pep_hour": {
+          "mean": 57.15625,
+          "min": 54.5625,
+          "max": 59.28125
+        },
+        "outage_refused": {
+          "mean": 1.0,
+          "min": 1.0,
+          "max": 1.0
+        },
+        "loss_900": {
+          "mean": 0.23813,
+          "min": 0.2345,
+          "max": 0.2419
+        },
+        "loss_3600": {
+          "mean": 0.24999,
+          "min": 0.2499,
+          "max": 0.25
+        },
+        "loss_7200": {
+          "mean": 0.49999,
+          "min": 0.4999,
+          "max": 0.5
+        },
+        "loss_14400": {
+          "mean": 0.74575,
+          "min": 0.7339,
+          "max": 0.7556
+        }
+      },
+      "b4-0.5": {
+        "refused": {
+          "mean": 0.0,
+          "min": 0.0,
+          "max": 0.0
+        },
+        "trips_per_pep_hour": {
+          "mean": 57.15625,
+          "min": 54.5625,
+          "max": 59.28125
+        },
+        "outage_refused": {
+          "mean": 1.0,
+          "min": 1.0,
+          "max": 1.0
+        },
+        "loss_900": {
+          "mean": 0.48813,
+          "min": 0.4845,
+          "max": 0.4919
+        },
+        "loss_3600": {
+          "mean": 0.49999,
+          "min": 0.4999,
+          "max": 0.5
+        },
+        "loss_7200": {
+          "mean": 0.82315,
+          "min": 0.7979,
+          "max": 0.8403
+        },
+        "loss_14400": {
+          "mean": 0.82315,
+          "min": 0.7979,
+          "max": 0.8403
+        }
       }
     }
-  }
+  },
+  "rates": [
+    {
+      "amount_scale": "1",
+      "mean_payment": "220.00",
+      "payments": 54.417,
+      "issuer_trips": 54.417,
+      "agentiam_trips": 241.0,
+      "witness_claims": 121.0,
+      "issuer_refused": 0.0,
+      "agentiam_refused": 0.0
+    },
+    {
+      "amount_scale": "0.02",
+      "mean_payment": "4.40",
+      "payments": 2826.167,
+      "issuer_trips": 2826.167,
+      "agentiam_trips": 241.0,
+      "witness_claims": 121.0,
+      "issuer_refused": 0.0,
+      "agentiam_refused": 0.0
+    },
+    {
+      "amount_scale": "0.002",
+      "mean_payment": "0.44",
+      "payments": 28392.083,
+      "issuer_trips": 28392.083,
+      "agentiam_trips": 241.0,
+      "witness_claims": 121.0,
+      "issuer_refused": 0.0,
+      "agentiam_refused": 0.0
+    }
+  ]
 }

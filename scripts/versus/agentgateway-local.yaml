@@ -1,0 +1,15 @@
+# agentgateway's documented local rate limit (traffic-ratelimiting-local), sized to the budget:
+# 100 payments of 100 = 10,000, refilled at one token an hour. ADR-099.
+binds:
+- port: 3000
+  listeners:
+  - protocol: HTTP
+    routes:
+    - policies:
+        localRateLimit:
+        - maxTokens: 100
+          tokensPerFill: 1
+          fillInterval: 3600s
+          type: requests
+      backends:
+      - host: bank:8000

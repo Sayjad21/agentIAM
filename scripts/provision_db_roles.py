@@ -16,6 +16,14 @@ not `pep-1`: the PEP's *id* keeps its hyphen, its *login* cannot). Running it ag
 an existing login keeps its identity, takes the password given, and is re-granted the group,
 which a downgrade/upgrade cycle drops.
 
+**Witness logins** (spec 14, ADR-096) come from their own variable, in the same format:
+
+    AGENTIAM_WITNESS_DB_LOGINS="rail=<password>"
+
+Each joins `agentiam_witness`, which may claim spend vouchers and report what its payment rail
+moved, and nothing else. A name in both variables is refused before anything runs: a login that
+is both a PEP and a witness could vouch for its own spend.
+
 Prints the names it provisioned, never a password.
 """
 
@@ -30,7 +38,11 @@ from typing import TYPE_CHECKING, Final
 from sqlalchemy.exc import SQLAlchemyError
 
 from agentiam_controlplane.db.base import make_engine, make_session_factory
-from agentiam_controlplane.db.roles import provision_pep_login, validate_login_name
+from agentiam_controlplane.db.roles import (
+    provision_pep_login,
+    provision_witness_login,
+    validate_login_name,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -40,6 +52,7 @@ DEFAULT_DATABASE_URL: Final = "postgresql+asyncpg://agentiam:agentiam@localhost:
 
 #: Where the logins are read from.
 LOGINS_ENV: Final = "AGENTIAM_PEP_DB_LOGINS"
+WITNESS_LOGINS_ENV: Final = "AGENTIAM_WITNESS_DB_LOGINS"
 
 #: Exit codes: "the configuration is wrong" is not "the database could not be reached".
 EXIT_OK: Final = 0
@@ -47,8 +60,8 @@ EXIT_CONFIG: Final = 1
 EXIT_UNAVAILABLE: Final = 2
 
 
-def parse_logins(raw: str) -> dict[str, str]:
-    """Parse `name=password[,name=password...]` into an ordered mapping.
+def parse_logins(raw: str, *, env: str = LOGINS_ENV) -> dict[str, str]:
+    """Parse `name=password[,name=password...]`, read from `env`, into an ordered mapping.
 
     Raises:
         ValueError: An entry has no `=`, an empty password, an unusable name, or a name that
@@ -63,12 +76,12 @@ def parse_logins(raw: str) -> dict[str, str]:
         name, separator, password = entry.partition("=")
         name = name.strip()
         if not separator:
-            raise ValueError(f"{LOGINS_ENV} entry {name!r} has no '=password'")
+            raise ValueError(f"{env} entry {name!r} has no '=password'")
         validate_login_name(name)
         if not password:
-            raise ValueError(f"{LOGINS_ENV} entry {name!r} has an empty password")
+            raise ValueError(f"{env} entry {name!r} has an empty password")
         if name in logins:
-            raise ValueError(f"{LOGINS_ENV} names {name!r} twice")
+            raise ValueError(f"{env} names {name!r} twice")
         logins[name] = password
     return logins
 
@@ -81,6 +94,18 @@ async def provision(database_url: str, logins: dict[str, str]) -> None:
         for name, password in logins.items():
             async with factory() as session:
                 await provision_pep_login(session, name=name, password=password)
+    finally:
+        await engine.dispose()
+
+
+async def provision_witnesses(database_url: str, logins: dict[str, str]) -> None:
+    """Provision every witness login in `logins` (spec 14), as the owner, like `provision`."""
+    engine = make_engine(database_url)
+    try:
+        factory = make_session_factory(engine)
+        for name, password in logins.items():
+            async with factory() as session:
+                await provision_witness_login(session, name=name, password=password)
     finally:
         await engine.dispose()
 
@@ -103,24 +128,39 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = _parse(argv)
     try:
         logins = parse_logins(os.environ.get(LOGINS_ENV, ""))
+        witnesses = parse_logins(os.environ.get(WITNESS_LOGINS_ENV, ""), env=WITNESS_LOGINS_ENV)
     except ValueError as exc:
         print(f"provision_db_roles: {exc}", file=sys.stderr)
         return EXIT_CONFIG
-    if not logins:
+    both = sorted(set(logins) & set(witnesses))
+    if both:
+        print(
+            f"provision_db_roles: {', '.join(both)} named in both {LOGINS_ENV} and "
+            f"{WITNESS_LOGINS_ENV}; a PEP cannot also be a witness",
+            file=sys.stderr,
+        )
+        return EXIT_CONFIG
+    if not logins and not witnesses:
         # Not an error: a deployment whose PEPs still use the owner login (the dev
         # `serve_pep.py` path) has nothing to provision. Said aloud so it is not mistaken
         # for a PEP that is restricted.
         print(f"provision_db_roles: {LOGINS_ENV} is empty; no PEP logins provisioned")
         return EXIT_OK
     try:
-        asyncio.run(provision(args.database_url, logins))
+        if logins:
+            asyncio.run(provision(args.database_url, logins))
+        if witnesses:
+            asyncio.run(provision_witnesses(args.database_url, witnesses))
     except ValueError as exc:
         print(f"provision_db_roles: {exc}", file=sys.stderr)
         return EXIT_CONFIG
     except (SQLAlchemyError, OSError) as exc:
         print(f"provision_db_roles: could not reach the database: {exc}", file=sys.stderr)
         return EXIT_UNAVAILABLE
-    print(f"provision_db_roles: PEP logins ready: {', '.join(logins)}")
+    if logins:
+        print(f"provision_db_roles: PEP logins ready: {', '.join(logins)}")
+    if witnesses:
+        print(f"provision_db_roles: witness logins ready: {', '.join(witnesses)}")
     return EXIT_OK
 
 

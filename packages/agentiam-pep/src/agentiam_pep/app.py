@@ -56,6 +56,7 @@ from prometheus_client.registry import Collector
 
 from agentiam_core.errors import ReasonCode
 from agentiam_core.models import BudgetDimension
+from agentiam_core.voucher import VOUCHER_HEADER
 from agentiam_pep.config import PepSettings
 from agentiam_pep.extractor import mcp_request_id
 from agentiam_pep.headers import filter_request_headers, filter_response_headers
@@ -125,6 +126,40 @@ class _DriftOutcomes(Collector):
         yield family
 
 
+class _AuditHealth(Collector):
+    """`agentiam_pep_audit_*`, read from the pipeline's emitter on scrape — CH-12.
+
+    The alert a full audit volume needs. Before these, a failing audit write showed only as a
+    log line and a counter nothing scraped: the PEP refused requests once its buffer filled,
+    correctly, and an operator learned why from the logs.
+    """
+
+    def __init__(self, pipeline: Pipeline) -> None:
+        """Read `pipeline.audit_health()` at every scrape."""
+        self._pipeline = pipeline
+
+    def collect(self) -> Iterator[CounterMetricFamily | GaugeMetricFamily]:
+        health = self._pipeline.audit_health()
+        backlog = GaugeMetricFamily(
+            "agentiam_pep_audit_backlog",
+            "Audit records buffered and not yet written.",
+        )
+        backlog.add_metric([], health["backlog"])
+        yield backlog
+        failures = CounterMetricFamily(
+            "agentiam_pep_audit_write_failures",
+            "Audit writes that failed, each retried until the store answers.",
+        )
+        failures.add_metric([], health["write_failures"])
+        yield failures
+        lost = CounterMetricFamily(
+            "agentiam_pep_audit_records_lost",
+            "Audit records the store rejected for good.",
+        )
+        lost.add_metric([], health["lost"])
+        yield lost
+
+
 class _PoolLevels(Collector):
     """`agentiam_pep_pool_remaining_bdt{mandate}`, read from the pool registry on scrape.
 
@@ -184,6 +219,8 @@ def create_app(
     requests_total, upstream_latency = _build_metrics(registry)
     if pipeline is not None:
         registry.register(_DriftOutcomes(pipeline))
+        if hasattr(pipeline, "audit_health"):
+            registry.register(_AuditHealth(pipeline))
         if hasattr(pipeline, "pools"):
             registry.register(_PoolLevels(pipeline))
 
@@ -301,10 +338,17 @@ def create_app(
                     span.set_attribute("agentiam.scope", authorized.extraction.scope)
 
             target = httpx.URL(path="/" + upstream_path, query=request.url.query.encode() or None)
+            upstream_headers = filter_request_headers(request.headers.items())
+            if authorized is not None and pipeline is not None:
+                # Spec 14 §4: the lease that funded this call names itself to the witness.
+                # The agent's own copy, if it sent one, was dropped by the filter above.
+                voucher = pipeline.voucher_for(authorized)
+                if voucher is not None:
+                    upstream_headers.append((VOUCHER_HEADER, voucher))
             upstream_request = client.build_request(
                 request.method,
                 target,
-                headers=filter_request_headers(request.headers.items()),
+                headers=upstream_headers,
                 content=request.stream(),
             )
 

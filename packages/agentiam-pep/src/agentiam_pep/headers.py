@@ -23,6 +23,8 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Final
 
+from agentiam_core.voucher import VOUCHER_HEADER
+
 if TYPE_CHECKING:
     from collections.abc import Iterable
 
@@ -51,6 +53,10 @@ _FRAMING: Final = frozenset({"content-length"})
 #: site.
 _REQUEST_ONLY: Final = frozenset({"host"})
 
+#: Headers only the PEP may set on an upstream request. A spend voucher (spec 14 §4) names
+#: the lease a witness charges, so it comes from the reservation, never from the agent.
+_PEP_ONLY: Final = frozenset({VOUCHER_HEADER})
+
 
 def _without(headers: Iterable[tuple[str, str]], excluded: frozenset[str]) -> list[tuple[str, str]]:
     """Drop `excluded` names, case-insensitively, preserving order and duplicates.
@@ -68,7 +74,7 @@ def filter_request_headers(headers: Iterable[tuple[str, str]]) -> list[tuple[str
     reads it. A filter that swallowed it would break AgentIAM rather than merely break
     proxying.
     """
-    return _without(headers, HOP_BY_HOP | _FRAMING | _REQUEST_ONLY)
+    return _without(headers, HOP_BY_HOP | _FRAMING | _REQUEST_ONLY | _PEP_ONLY)
 
 
 def filter_response_headers(headers: Iterable[tuple[str, str]]) -> list[tuple[str, str]]:

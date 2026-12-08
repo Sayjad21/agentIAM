@@ -4395,7 +4395,144 @@ Rehearsing the beats on the stack found two things a reading would not have:
 The MCP ladder (9 of 9 rungs as REST decides them), the hijacked PEP (12 of 12 refused or
 capped) and the seeded scenario all ran unchanged after the demo routes declared their sources
 and sinks.
+
+### Hardening, 2026-12-05 · What bounding a compromised PEP needed, closed and measured
+
+The question after BC-01 was how much a compromised enforcement point can take, and what
+answering it needed. All of it is now built, and four of the five pieces found something.
+
+- **The clock rule was wrong in the deployed code, not only unverified (GAP-C).** A lease was
+  stamped `p_now + ttl` on the PEP's clock and reaped on another, so a PEP lagging more than
+  `2S` had its lease reclaimed while it still spent. BC-01 had called a lagging clock safe
+  because it "only shortens a lease"; it shortens it in the ledger's books, not the PEP's. This
+  host's Docker VM ran 693 s ahead of the host the day before. CH-7, on the old rule: 810 of a
+  slow PEP's settlements were refused as anomalies, so the books held ৳900 of ৳1,710 spent, and
+  a fast PEP was refused every lease. A PEP login's lease now
+  runs on the ledger's clock and the PEP counts from its request (ADR-093), and CH-7 recorded
+  nothing lost and nothing refused.
+- **The protocol model is committed and checked against the code (GAP-B).** Every interleaving
+  within small bounds, as built and with each guard removed: as built breaks nothing in 573,209
+  states; each guard breaks what spec 04 says it protects; G4's absence leaves the pool safe and
+  the books wrong. Under the old clock rule a lag past `2S` breaks it; under the new one no lag
+  does, even with the margin removed. Random traces replayed through the real SQL agree with the
+  model after every step, and a test pins that the traces reach the reaper, G2, G3 and G4. The
+  first model was wrong in a way worth recording: it let a PEP see that the ledger had reaped
+  its lease, which no real PEP can, and so hid the failure CH-7 then measured.
+- **The compromised-PEP experiment found the bound's edge.** Over-acquiring stops at the share;
+  replays move nothing. Under-reporting does not: a PEP that settles 1 % and releases was
+  granted 18 times its share in one window, because the share counts what was settled. That
+  changes no money in the books, and the money such a PEP sends to an upstream that trusts it is
+  beyond any ledger's reach, ours or a baseline's. The claim is the books' and the pool's.
+- **All twelve chaos scenarios exist (GAP-F), and CH-6 found lost money.** Under 10 % response
+  loss the pool released a lease with settlements still queued: ৳660 of ৳3,000 unrecorded in one
+  run, ৳430 of ৳2,990 in the committed rerun without the fix (`CH-06-before.json`). A lease is no longer released while owed (ADR-094). CH-12 showed the PEP right and an
+  operator blind: a full audit volume was handled correctly and visible only in a log, so audit
+  health is on `/metrics` now. CH-5 measured 36 % of payments refused while top-ups crossed a
+  500 ms ledger, with leases covering 2.5 s of spend: leases must be sized for top-up latency.
+  CH-9 records that drift fails open, against `PLAN.md`'s expectation, by decision.
+- **A ledger call could wait for ever (ADR-095).** CH-6 rerun with leases of ৳100, to see
+  whether the settle-before-release wait was exercised, stalled instead: 4 of 6 runs as built,
+  and 1 of 10 without that wait, so it predates the fix and the fix made it likelier. Task
+  dumps and a live probe of Postgres showed PEP calls parked on asyncpg replies while the
+  server had nothing in flight and no locks held: connections that would never answer, and no
+  bound on a statement. Why the fault proxy makes one was not established (an immediate reset
+  in place of a graceful close did not stop it). Real networks make them anyway, so every PEP
+  ledger statement and connect now fails after 5 s and is retried, and 8 of 8 runs passed.
+  The bound alone then broke CH-4's shutdown outright: a timed-out asyncpg connection waits,
+  unbounded, for the cancel request it sends, so the shutdown no longer finished even after
+  the heal. CH-4 had measured that case without asserting it. A timed-out connection is now
+  aborted, a test against real Postgres behind a black hole fails without the abort, and
+  **gap 21 closed with it**: a partitioned PEP shuts down in 35.1 s without the partition
+  healing.
+- **Spend vouchers move the bound from the books to the money (ADR-096, spec 14).** The
+  under-reporting result above is the reason. A search first (Cedulon -08, TrustBound, x402 and
+  arXiv 2609.00060, PayWord and Millicent, the card networks' agent programmes) found
+  detection, trusted accounting and network-level limits, and nothing that bounds what a
+  compromised enforcement point sends or refills its budget by what an independent party saw.
+  A second search after building it found the closer relative: payment channels already
+  escrow a cap and have the payee check signed cumulative vouchers against it. The voucher is
+  therefore not the contribution; the refill rule, a shared pool refilled by the payee's count,
+  and its proof are (`related-work.md` §4.7).
+  The design: the ledger issues each lease of a witnessed budget a voucher; the payment rail's
+  witness claims it, counts every payment against it, and reports; a claimed lease stays held,
+  charged at `granted`, until the witness finalizes it at the larger of what was settled and
+  what was redeemed. Spec 14 §7 proves the bound under three stated assumptions, with no
+  clock in it. Measured with a real witness login: the same login that drew 18.2 shares
+  unwitnessed moved **one share** and was capped, and the ledger names the ৳123,750 it hid.
+  An honest renewing PEP was charged ৳2,000 for what counting at `granted` would have charged
+  ৳100,000; its cost is a released lease held about one report interval (1.00 s at most) and
+  one 3.5 ms claim per lease. Building it turned up one thing the spec had not said: the
+  ledger binds a voucher to a login, so two processes on one witness login would each honour
+  the whole grant. A witnessed rail runs one worker. The demo stays unwitnessed by default.
+- **The prior art is cited** (`related-work.md` §4.6), and RD-1's TLA+ model is superseded by the
+  Python one, which needed no new toolchain.
+- **Issuer controls join the comparison (ADR-097).** A virtual card per agent with a rolling
+  limit, authorized by the issuer on every purchase, is the deployed answer to "why not a card?".
+  Modelled as B4 it loses what witnessed leases lose at the same share, so the exposure bound is
+  not AgentIAM's to claim against issuers; what is: at a ৳0.44 mean payment B4 makes 28,392
+  authorizations per PEP-hour against 362 ledger calls, 78 times fewer and none on a request, and
+  B4 serves nothing while the issuer is down.
+- **The voucher bound, checked; and W2 built rather than assumed (ADR-098).** The protocol is a
+  state machine too (`voucher_model.py`): as built, 2,733,629 states keep the bound, and each of
+  six safeguards removed breaks it in three to seven steps (`voucher-model.md`). Replaying model
+  traces through the real ledger and witness disagreed once, and the model was wrong: the real
+  witness claims a voucher before it checks the amount, so a refused payment past the grant
+  still claims, and holds, the lease. Modelling a crash then found a real hole. The in-memory
+  witness resumed from its last *report*, so a crash let the rest of each open grant be spent
+  again: a money error, where spec 14 §9 had described a books error. The witness now writes
+  each payment to a synced SQLite journal before the rail moves money, at 0.44 ms a payment on
+  this laptop (2,071 a second per witness; `witness-journal.md`); the replay crashed it 52 times
+  and the restarted witness matched the model each time. The first full check was stopped at
+  12.6 GB: the no-journal mutant's space runs past ten million states, so a mutant's search now
+  stops at its first counterexample, which breadth first is a shortest one.
+- **Collusion, measured where the ledger decides it** (`tests/integration/test_collusion.py`): `k`
+  colluding PEP logins moved exactly `min(k × share, pool)` for `k` = 1 to 5, and a colluding
+  witness moved five pools in 20 cycles without a refusal: W1 is the boundary card rails have.
 ---
+
+### Builders Congress, 2026-12-08 · Against the gateways people deploy (ADR-099)
+
+Every baseline until now was a model of another design, written by us. A judge could say so,
+and did not need to. So the opponents are now real software from their own images:
+agentgateway 1.8.1 with its local and its global rate limit, and LiteLLM proxy 1.112.2 with a
+virtual key's `max_budget` on Postgres and Redis, default and strict. One budget of 100
+payments, a bank stub counting what arrived, six faults, three runs each
+(`make bench-versus`, `versus.md`).
+
+What it found:
+
+- **agentgateway's local limit paid 300 of 100** across three replicas and 200 after one
+  restart. Its docs say the bucket is per replica and in memory; the number is what that
+  means for money.
+- **LiteLLM's default paid up to 185 of 100 when Redis stopped** on three replicas. Its own log
+  says why: *Skipping budget reservation*, once a call, because
+  `fail_closed_budget_enforcement` defaults to false. With Postgres stopped instead it held the
+  total and kept paying.
+- **The safe settings are safe by stopping.** agentgateway's global limit answered 500 to all
+  90 payments while Redis was down; strict LiteLLM answered 503 to all 90, and to all 36 sent
+  after Redis came back.
+- **AgentIAM held 100 in all 18 runs**, and while its ledger was down paid up to 27 from leases
+  it already held before refusing with `LEASE_UNAVAILABLE`. Twice a ৳100 lease was still held
+  at teardown: 99 paid, under-spent until the reaper runs.
+
+Three things went wrong on the way, all in the harness:
+
+- **The first LiteLLM numbers were our stub's fault.** It reported 1,000 prompt tokens for a
+  20-token prompt, so LiteLLM's pre-call reservation under-estimated every call and it "paid
+  150". Pricing output only and reporting the `max_tokens` the request asked for removed every
+  one of those overspends. Had they been published, the comparison would have been wrong in
+  exactly the way it exists to avoid.
+- **AgentIAM first paid 80**, because idle replicas held leases they never spent, and then
+  refused 590 payments in a row, because a driver with no pause starved the top-up. Neither is
+  a property of the PEP. A 50 ms pause after any refusal, for every system, and running only
+  the replicas a fault uses fixed both.
+- **The global limit hangs about 10 s a request with Redis down**, which timed out the first
+  outage probe; it now runs in the background.
+
+What is not claimed: nothing about hosted products, and nothing about LiteLLM's own recorded
+spend, which is written in batches and read at teardown. The hijacked-gateway figures on the
+page are cited from `compromised-pep.md`, because no opponent has anything outside the gateway
+to test.
 
 ## What the numbers looked like at T-033
 
@@ -4441,6 +4578,8 @@ are kept here with their original findings. Open gaps stay in `STATUS.md` §4.
 
 | # | Gap | Impact if left | Where it lands |
 |---|---|---|---|
+| ~~21~~ | **CLOSED (2026-12-05, ADR-095).** ~~A partitioned PEP cannot shut down.~~ Every ledger statement and connect a PEP sends is bounded at 5 s, and a connection whose statement timed out is aborted rather than closed: asyncpg's graceful close waits, unbounded, for the cancel request it sent, which a black hole never answers. Measured: `aclose()` completes 35.1 s into the partition (`CH-04-shutdown.json`), most of it ADR-094's 30 s wait for an owed settlement, then keeps the lease for the reaper. Original finding: `LeasePool.aclose()` drains in-flight top-ups and then `RELEASE`s, both of which need the ledger. Worse, `asyncio.wait_for` around it does not help: the cancellation lands inside SQLAlchemy's greenlet bridge while asyncpg is blocked on the dead socket, and the driver's own rollback/close needs that socket — measured stuck for 5 minutes against a 5 s bound | Availability on restart, not correctness: the stranded lease is bounded by TTL + S (CH-3) and the control plane's reaper (every TTL/4 since gap 27 closed) reclaims it. An orchestrator's `SIGTERM` grace period also elapses and the PEP is killed anyway, turning a graceful shutdown into CH-3 | Closed: CH-4's `test_a_partitioned_pep_shuts_down_within_a_bound`; `test_ledger_engine_timeout.py` |
+| ~~1~~ | **CLOSED (2026-12-05, ADR-093, migration `0016`).** ~~TM-22's PEP-side half is open.~~ Not by refusing a skewed PEP a lease, which is what the gap expected: CH-7 found the old rule wrong in the other direction too, a *lagging* PEP's lease reapable while it still spent (810 settlements refused, `CH-07-before.json`). A PEP login's lease is now stamped on the ledger's clock and the PEP counts it from its own request, so clock offset no longer matters and only clock rate over one TTL does. Original finding: Nothing refuses a lease to a PEP whose clock is skewed beyond `S` (`threat-model.md` §5.6), and spec 04's open question 1 is still open | Overspend within the excess-skew window | Closed: CH-7 and CH-07-before; `lease-model.md` |
 | ~~8~~ | ~~**`ACQUIRE` does not clamp by `max_fraction`.**~~ — **closed by BC-03 (ADR-087).** Not by the clamp §4.1 described, which bounds one grant and falls to repeated acquires, but by a cap on what one login draws per window, `max_fraction × total`, inside `ledger_acquire`. Original finding: Spec 04 §4.1's clamp is mathematically incompatible with T-013's own acceptance test, applied to a fixed caller-`requested` amount (ADR-015, measured) | No single-PEP-crash blast-radius bound beyond `ttl` — a PEP can be granted more than a quarter of the pool in one `ACQUIRE` | T-015 (adaptive lease sizing, deferred) — that's where the formula actually applies **Closed by BC-03** (migration `0012`, spec 04 §18.3): a login holds, and commits per window, at most its share; `make demo-hijack` shows the drain capped. |
 | ~~42~~ | **CLOSED (BC-02, ADR-086).** ~~`/run` displays the declared ceiling, not the effective one~~ A spawn is now checked against the parent's whole chain and refused with the ancestor that set each limit (*"a ceiling of ৳9,000 is above ৳5,000, set by agt-payer"*); `/run` shows each agent's effective ceiling and its chain read back off the token, and confirms a spawn. Original finding: **`/run` displays the declared ceiling, not the effective one.** A child spawned at ৳9,000 under a ৳5,000 parent is accepted without a warning and listed at ৳9,000; the token still enforces ৳5,000 (a ৳6,000 payment was refused `BUDGET_EXHAUSTED_CAVEAT`) and the identity tree shows 5,000. Spawning also gives no confirmation — the banner keeps the previous call | Two pages disagree about one agent's limit; a judge reading `/run` is told a number the system will never honour | Pass `ancestor_caveats` to `attenuate()` so a widening is refused at spawn (its own docstring's remedy), or display the effective ceiling |
 | ~~38~~ | **CLOSED (APICTA-09, ADR-084).** ~~Under sustained enqueue, settle-before-release did not settle everything before the release.~~ `drain()` now flushes everything enqueued before it began, by items popped; a reservation settles against the lease that funded it; a replaced lease is retired only once its open reservations settle (bounded by `retire_wait`). Measured: B3 ৳9,000 of ৳9,000 recorded (was ৳4,920), the in-flight probe ৳190 of ৳190 (was ৳140) | Unrecorded spend is available again: the pool can be spent twice by the amount lost. Needs enqueue to outpace one flush — a high request rate, or a slow ledger (CH-5's 500 ms, never run). The chaos suite's invariant checker cannot see it: the books stay inside the pool | APICTA-09, with gap 37. Drain until everything enqueued before the release has been flushed, measured by items popped rather than queue length; probe the in-flight path before deciding its fix; `make chaos` and `make bench-compare`  |

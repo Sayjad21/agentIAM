@@ -2,13 +2,13 @@
   "scenario": "CH-08-compiler",
   "title": "Ollama down \u2014 the NL compiler",
   "expected": "typed error inside the timeout; the template compiler answers",
-  "run_id": "29435b21-56b6-435f-90bf-8c84246230d1",
-  "started_at": "2026-10-18T11:40:07.809339+00:00",
-  "duration_s": 0.081,
+  "run_id": "35e67c3c-c09a-4f69-94d0-fd8bf4dd9c36",
+  "started_at": "2026-12-05T10:04:38.230023+00:00",
+  "duration_s": 7.527,
   "invariant": {
     "interval_s": 0.25,
-    "samples": 1,
-    "held": 1,
+    "samples": 25,
+    "held": 25,
     "violated": 0,
     "unavailable": 0,
     "violations": [],
@@ -20,26 +20,26 @@
       "event": "scenario started"
     },
     {
-      "t_s": 0.048,
+      "t_s": 7.524,
       "event": "scenario ended"
     },
     {
-      "t_s": 0.048,
+      "t_s": 7.524,
       "event": "final sweep"
     }
   ],
   "measurements": {
     "warm_returned": false,
-    "warm_s": 0.01,
-    "generate_failed_after_s": 0.005,
+    "warm_s": 2.532,
+    "generate_failed_after_s": 2.485,
     "generate_error": "OllamaError",
     "compiled_by": "template",
-    "fallback_compile_s": 0.033,
+    "fallback_compile_s": 2.507,
     "final_sweep_readable": true
   },
   "loads": [],
   "notes": [
-    "With Ollama unreachable the compiler fails over to the offline template compiler (APICTA-01 Part D, T-031): a quarantine sentence compiled in 0.03 s, appended to the current policy. DEMO.md drill F-2 now has a recovery for the demo's policy shapes; other sentences get the list of shapes the offline compiler understands."
+    "With Ollama unreachable the compiler fails over to the offline template compiler (APICTA-01 Part D, T-031): a quarantine sentence compiled in 2.51 s, appended to the current policy. DEMO.md drill F-2 now has a recovery for the demo's policy shapes; other sentences get the list of shapes the offline compiler understands."
   ],
   "verdict": "held"
 }

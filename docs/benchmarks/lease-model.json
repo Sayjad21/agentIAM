@@ -1,0 +1,214 @@
+{
+  "measured_at": "2026-12-05T08:34:51.403280+00:00",
+  "small_bounds": {
+    "peps": 2,
+    "total": 3,
+    "lease": 2,
+    "ttl": 3,
+    "skew": 1,
+    "max_time": 6,
+    "max_leases": 1
+  },
+  "large_bounds": {
+    "peps": 3,
+    "total": 20,
+    "lease": 4,
+    "ttl": 6,
+    "skew": 1,
+    "max_time": 40,
+    "max_leases": 6
+  },
+  "walks": 400,
+  "walk_length": 200,
+  "seed": 15,
+  "rows": [
+    {
+      "variant": "As built (0016), second PEP's clock 4 ticks behind",
+      "expect": "nothing",
+      "states": 573209,
+      "seconds": 27.5,
+      "complete": true,
+      "exhaustive": [],
+      "first_trace": {},
+      "walks_broken": {}
+    },
+    {
+      "variant": "As built (0016), second PEP's clock 4 ticks ahead",
+      "expect": "nothing",
+      "states": 573209,
+      "seconds": 27.2,
+      "complete": true,
+      "exhaustive": [],
+      "first_trace": {},
+      "walks_broken": {}
+    },
+    {
+      "variant": "G1 removed: no row lock on ACQUIRE",
+      "expect": "pool",
+      "states": 585534,
+      "seconds": 28.1,
+      "complete": true,
+      "exhaustive": [
+        "pool"
+      ],
+      "first_trace": {
+        "pool": [
+          "p0 reads available=3",
+          "p1 reads available=3",
+          "p0 acquire on a stale read",
+          "p1 acquire on a stale read"
+        ]
+      },
+      "walks_broken": {
+        "pool": 302
+      }
+    },
+    {
+      "variant": "G2 removed: the PEP's reported amount trusted",
+      "expect": "pool",
+      "states": 354289,
+      "seconds": 14.9,
+      "complete": true,
+      "exhaustive": [
+        "pool"
+      ],
+      "first_trace": {
+        "pool": [
+          "p0 acquire",
+          "p0 reserves 1 on lease 1",
+          "p0 reserves 1 on lease 1",
+          "p0 commits 1 for r2",
+          "p0 commits 2 for r3"
+        ]
+      },
+      "walks_broken": {
+        "pool": 374
+      }
+    },
+    {
+      "variant": "G3 removed: commits to a closed lease applied",
+      "expect": "pool",
+      "states": 451281,
+      "seconds": 20.0,
+      "complete": true,
+      "exhaustive": [
+        "money",
+        "pool"
+      ],
+      "first_trace": {
+        "money": [
+          "p0 acquire",
+          "p0 reserves 1 on lease 1",
+          "p0 reserves 1 on lease 1",
+          "p0 commits 1 for r2",
+          "tick",
+          "tick",
+          "tick",
+          "tick",
+          "tick",
+          "reap lease 1",
+          "p1 acquire",
+          "p1 reserves 1 on lease 4",
+          "p1 reserves 1 on lease 4",
+          "p0 commits 1 for r3"
+        ],
+        "pool": [
+          "p0 acquire",
+          "p0 reserves 1 on lease 1",
+          "tick",
+          "tick",
+          "tick",
+          "tick",
+          "tick",
+          "reap lease 1",
+          "p0 commits 1 for r2"
+        ]
+      },
+      "walks_broken": {
+        "pool": 1
+      }
+    },
+    {
+      "variant": "G4 removed: no idempotency by reservation id",
+      "expect": "books",
+      "states": 573209,
+      "seconds": 29.8,
+      "complete": true,
+      "exhaustive": [
+        "books"
+      ],
+      "first_trace": {
+        "books": [
+          "p0 acquire",
+          "p0 reserves 1 on lease 1",
+          "p0 commits 1 for r2",
+          "replay r2"
+        ]
+      },
+      "walks_broken": {
+        "books": 397
+      }
+    },
+    {
+      "variant": "Old clock rule (0015), lag 2 = 2S",
+      "expect": "nothing",
+      "states": 834569,
+      "seconds": 43.0,
+      "complete": true,
+      "exhaustive": [],
+      "first_trace": {},
+      "walks_broken": {}
+    },
+    {
+      "variant": "Old clock rule (0015), lag 4 > 2S",
+      "expect": "reclaim",
+      "states": 1238685,
+      "seconds": 65.0,
+      "complete": true,
+      "exhaustive": [
+        "reclaim"
+      ],
+      "first_trace": {
+        "reclaim": [
+          "p1 acquire",
+          "tick",
+          "reap lease 1"
+        ]
+      },
+      "walks_broken": {
+        "reclaim": 61
+      }
+    },
+    {
+      "variant": "Old clock rule (0015), margin removed, lag 2",
+      "expect": "reclaim",
+      "states": 1475069,
+      "seconds": 76.2,
+      "complete": true,
+      "exhaustive": [
+        "reclaim"
+      ],
+      "first_trace": {
+        "reclaim": [
+          "p1 acquire",
+          "tick",
+          "tick",
+          "reap lease 1"
+        ]
+      },
+      "walks_broken": {
+        "reclaim": 19
+      }
+    },
+    {
+      "variant": "New clock rule (0016), margin removed, lag 4",
+      "expect": "nothing",
+      "states": 1014203,
+      "seconds": 49.1,
+      "complete": true,
+      "exhaustive": [],
+      "first_trace": {},
+      "walks_broken": {}
+    }
+  ]
+}

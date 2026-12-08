@@ -35,7 +35,7 @@ import httpx
 from sqlalchemy import select
 
 from agentiam_controlplane.db.audit_sink import LedgerAuditSink
-from agentiam_controlplane.db.base import make_engine, make_session_factory
+from agentiam_controlplane.db.base import make_ledger_engine, make_session_factory
 from agentiam_controlplane.db.ledger import acquire, release
 from agentiam_controlplane.db.mandates import ensure_row
 from agentiam_controlplane.db.models import BudgetRow
@@ -230,7 +230,14 @@ class PoolLedgerClient:
             raise
         if lease is None or lease.granted <= 0:
             return None
-        return LeaseGrant(id=lease.id, granted=lease.granted, expires_at=lease.expires_at)
+        return LeaseGrant.on_local_clock(
+            id=lease.id,
+            granted=lease.granted,
+            granted_at=lease.granted_at,
+            expires_at=lease.expires_at,
+            sent_at=now,
+            voucher=lease.voucher,
+        )
 
     async def release(self, *, lease_id: uuid.UUID) -> None:
         """Return a lease, counting the failure if the ledger cannot be reached."""
@@ -316,8 +323,10 @@ class PepStack:
         asyncpg is blocked on a partitioned socket, and the driver's own cleanup — rollback,
         then close — needs the same dead socket to finish. Measured: a five-second
         `wait_for` around `LeasePool.aclose()` was still stuck five minutes later. So the
-        step is left pending instead of cancelled; healing the partition is what finally
-        releases it, and the count of steps that did not finish is data, not an error.
+        step is left pending instead of cancelled, and the count of steps that did not finish
+        is data, not an error. Since ADR-095 bounds every ledger statement and aborts a
+        timed-out connection, a partitioned pool does finish closing (35.1 s in CH-4); the
+        bound here stays for a regression, so it fails a scenario rather than hangs it.
         """
         if graceful:
             # **Settlement first, and the order is load-bearing.** `RELEASE` returns
@@ -328,8 +337,8 @@ class PepStack:
                 task = asyncio.ensure_future(coro)
                 done, _pending = await asyncio.wait({task}, timeout=timeout)
                 if not done:
-                    # A partitioned pool genuinely cannot drain (CH-4). Recording that and
-                    # moving on beats hanging, and cancelling would not help — see above.
+                    # A step past the bound (a partitioned pool's close takes ~35 s, CH-4).
+                    # Recording that and moving on beats hanging; cancelling would not help.
                     self.shutdown_timeouts += 1
         await self.client.aclose()
         await self.tools_client.aclose()
@@ -347,6 +356,9 @@ async def build_stack(
     flush_interval_s: float = 0.05,
     prime: bool = True,
     engine_kwargs: dict[str, Any] | None = None,
+    routes: dict[str, Any] | None = None,
+    revocation: object | None = None,
+    settle_owed: bool = True,
 ) -> PepStack:
     """Wire one PEP against `ledger_url` and take its first lease.
 
@@ -363,12 +375,19 @@ async def build_stack(
             fail-closed path from the lease running out.
         flush_interval_s: Drain cadence.
         prime: Whether to take the first lease now.
-        engine_kwargs: Passed to `make_engine`.
+        engine_kwargs: Passed to `make_ledger_engine`; `command_timeout_s` moves the
+            statement bound (ADR-095).
+        routes: A route table in place of the default; CH-9 adds a `log_only` drift route.
+        revocation: A revocation oracle in place of an empty in-memory set; CH-2 wires the
+            Redis-and-pull one.
+        settle_owed: Whether the pool keeps a lease it still owes settlements on (ADR-094).
+            `False` is the behaviour before that fix, which `CH-06-before` measures.
 
     Returns:
         The started stack. The caller closes it.
     """
-    engine = make_engine(ledger_url, **(engine_kwargs or {}))
+    # As the deployed PEP builds it (ADR-095): every ledger statement bounded.
+    engine = make_ledger_engine(ledger_url, **(engine_kwargs or {}))
     ledger = PoolLedgerClient(engine)
 
     # Spec 04 §4.4. Without this the PEP settles only in its own memory and `RELEASE` hands
@@ -390,6 +409,7 @@ async def build_stack(
         # rejects every settlement still owed against it (spec 04 §11) and hands the
         # already-spent budget back to the pool. See `LeasePool._release`.
         before_release=settlement.drain,
+        owes=settlement.owes if settle_owed else None,
     )
     if prime:
         await pool.prime(BudgetDimension.SPEND_BDT)
@@ -409,7 +429,7 @@ async def build_stack(
         )
 
     pipeline = Pipeline(
-        routes=RouteTable.from_config(_ROUTES),
+        routes=RouteTable.from_config(routes if routes is not None else _ROUTES),
         key_set=KEY_SET,
         policy=CedarEngine(
             PolicyBundle(version="bundle-chaos", cedar_source=_POLICY), tools=_TOOLS
@@ -417,7 +437,7 @@ async def build_stack(
         principal_for=principal_for,
         pool=pool,
         emitter=emitter,
-        revocation=InMemoryRevocationSet(),
+        revocation=revocation if revocation is not None else InMemoryRevocationSet(),
         settings=PipelineSettings(pep_id=pep_id),
         now=lambda: NOW,
         drift_oracle=drift_oracle,

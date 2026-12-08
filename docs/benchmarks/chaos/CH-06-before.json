@@ -1,0 +1,88 @@
+{
+  "scenario": "CH-06-before",
+  "title": "Packet loss 10% \u2014 before ADR-094",
+  "expected": "retries with backoff; no double-spend",
+  "run_id": "33e39e48-c1d1-47e5-99e4-07ce03baf6af",
+  "started_at": "2026-12-05T10:03:11.827557+00:00",
+  "duration_s": 11.886,
+  "invariant": {
+    "interval_s": 0.25,
+    "samples": 47,
+    "held": 47,
+    "violated": 0,
+    "unavailable": 0,
+    "violations": [],
+    "unavailable_reasons": []
+  },
+  "timeline": [
+    {
+      "t_s": 0.0,
+      "event": "scenario started"
+    },
+    {
+      "t_s": 0.0,
+      "event": "10% of ledger responses dropped"
+    },
+    {
+      "t_s": 10.524,
+      "event": "loss off"
+    },
+    {
+      "t_s": 11.884,
+      "event": "scenario ended"
+    },
+    {
+      "t_s": 11.884,
+      "event": "final sweep"
+    }
+  ],
+  "measurements": {
+    "reconciliation_anomalies": 43,
+    "anomaly_amount": "430.0000",
+    "settlements_applied": 211,
+    "settlements_declined": 88,
+    "settlements_dropped": 0,
+    "released_with_open_reservations": 0,
+    "owed_at_release": 0,
+    "leases_kept_owing": 0,
+    "paid_but_not_in_the_books": "430.0000",
+    "responses_dropped": 60,
+    "settlement_attempts_failed": 18,
+    "audit_batches_failed": 28,
+    "served": 299,
+    "refused": 1,
+    "paid": "2990.0000",
+    "committed": "2560.0000",
+    "audit_records": 300,
+    "audit_records_distinct": 300,
+    "audit_chain_ok": true,
+    "final_sweep_readable": true
+  },
+  "loads": [
+    {
+      "label": "lossy ledger",
+      "sent": 300,
+      "ok": 299,
+      "dropped": 0,
+      "by_status": {
+        "200": 299,
+        "429": 1
+      },
+      "by_reason": {
+        "LEASE_UNAVAILABLE": 1
+      },
+      "errors": [],
+      "latency_ms": {
+        "p50": 4.45,
+        "p99": 8.684,
+        "max": 10.832,
+        "mean": 4.84
+      }
+    }
+  ],
+  "notes": [
+    "TCP shows a client packet loss as stalls and resets, not missing bytes. The fault proxy's LOSSY mode resets the connection in place of one response in ten (seeded), after the request reached Postgres: the commit or grant applied, the acknowledgement lost. A TCP proxy, not netem (ADR-049).",
+    "Run without ADR-094: the pool releases a lease after one drain even if settlements against it are still queued. What that loses is recorded, not asserted; it varies with which responses the proxy drops."
+  ],
+  "verdict": "held"
+}

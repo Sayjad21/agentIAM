@@ -1,0 +1,40 @@
+{
+  "generated_by": "scripts/bench_witness_journal.py",
+  "host": {
+    "platform": "Windows-11-10.0.26300-SP0",
+    "machine": "AMD64",
+    "python": "3.12.4",
+    "sqlite": "3.45.3"
+  },
+  "parameters": {
+    "vouchers": 50,
+    "payments_per_voucher": 40,
+    "rounds": 3
+  },
+  "variants": [
+    {
+      "variant": "none",
+      "payments": 6000,
+      "first_ms_p50": 0.0091,
+      "later_ms_p50": 0.0021,
+      "later_ms_p99": 0.0053,
+      "payments_per_s": 435751
+    },
+    {
+      "variant": "full",
+      "payments": 6000,
+      "first_ms_p50": 0.9865,
+      "later_ms_p50": 0.4406,
+      "later_ms_p99": 0.8728,
+      "payments_per_s": 2071
+    },
+    {
+      "variant": "normal",
+      "payments": 6000,
+      "first_ms_p50": 0.1181,
+      "later_ms_p50": 0.037,
+      "later_ms_p99": 0.1721,
+      "payments_per_s": 18715
+    }
+  ]
+}

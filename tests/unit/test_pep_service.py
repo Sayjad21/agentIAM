@@ -30,7 +30,7 @@ import logging
 import uuid
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
-from typing import TYPE_CHECKING, ClassVar
+from typing import TYPE_CHECKING, Any, ClassVar
 
 import pytest
 
@@ -457,6 +457,46 @@ class TestAssembly:
         _base_env(monkeypatch, tmp_path)
         settings = pep_service.ServiceSettings.from_env()
         assert (settings.policy_pull_interval_s, settings.policy_max_staleness_s) == (30.0, 300.0)
+
+    def test_ledger_statements_are_bounded_by_default(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    ) -> None:
+        # ADR-095: a ledger call on a connection that never answers must fail, not wait.
+        from agentiam_controlplane.db.base import DEFAULT_LEDGER_COMMAND_TIMEOUT_S
+
+        _base_env(monkeypatch, tmp_path)
+        settings = pep_service.ServiceSettings.from_env()
+        assert settings.ledger_timeout_s == DEFAULT_LEDGER_COMMAND_TIMEOUT_S
+
+    def test_the_ledger_bound_is_configurable_and_reaches_the_engine(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    ) -> None:
+        from agentiam_controlplane.db import base
+
+        _base_env(monkeypatch, tmp_path)
+        monkeypatch.setenv("AGENTIAM_PEP_LEDGER_TIMEOUT_S", "2.5")
+        settings = pep_service.ServiceSettings.from_env()
+        assert settings.ledger_timeout_s == 2.5
+
+        built: list[float] = []
+        real = base.make_ledger_engine
+
+        def spy(database_url: str, **kwargs: Any) -> Any:
+            built.append(kwargs["command_timeout_s"])
+            return real(database_url, **kwargs)
+
+        monkeypatch.setattr(base, "make_ledger_engine", spy)
+        pep_service.build_service(settings)
+        assert built == [2.5]
+
+    @pytest.mark.parametrize("bad", ["0", "-1", "soon"])
+    def test_an_unusable_ledger_bound_refuses_to_start(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, bad: str
+    ) -> None:
+        _base_env(monkeypatch, tmp_path)
+        monkeypatch.setenv("AGENTIAM_PEP_LEDGER_TIMEOUT_S", bad)
+        with pytest.raises(ValueError, match="AGENTIAM_PEP_LEDGER_TIMEOUT_S"):
+            pep_service.ServiceSettings.from_env()
 
     def test_without_an_ollama_url_drift_is_off_not_silently_absent(
         self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
@@ -1518,15 +1558,92 @@ class TestLedgerClient:
         from agentiam_controlplane.db import ledger as ledger_db
 
         lease_id = uuid.uuid4()
-        expires = datetime.now(UTC) + timedelta(seconds=60)
+        handed: list[datetime] = []
 
-        async def granted(*_: object, **__: object) -> object:
-            return SimpleNamespace(id=lease_id, granted=Decimal(100), expires_at=expires)
+        async def granted(*_: object, **kw: object) -> object:
+            # The schema owner's ledger: stamped on the clock it was handed (spec 04 §9.4).
+            now = kw["now"]
+            assert isinstance(now, datetime)
+            handed.append(now)
+            return SimpleNamespace(
+                id=lease_id,
+                granted=Decimal(100),
+                granted_at=now,
+                expires_at=now + timedelta(seconds=60),
+                voucher=None,
+            )
 
         monkeypatch.setattr(ledger_db, "acquire", granted)
         grant = await self._acquire(self._ledger())
         assert grant is not None
+        expires = handed[0] + timedelta(seconds=60)
         assert (grant.id, grant.granted, grant.expires_at) == (lease_id, Decimal(100), expires)
+        assert grant.voucher is None
+
+    async def test_a_witnessed_budgets_voucher_is_passed_through(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Spec 14 §4: the pool sends it with the calls this lease funds."""
+        from types import SimpleNamespace
+
+        from agentiam_controlplane.db import ledger as ledger_db
+
+        async def granted(*_: object, **kw: object) -> object:
+            now = kw["now"]
+            assert isinstance(now, datetime)
+            return SimpleNamespace(
+                id=uuid.uuid4(),
+                granted=Decimal(100),
+                granted_at=now,
+                expires_at=now + timedelta(seconds=60),
+                voucher="v" * 64,
+            )
+
+        monkeypatch.setattr(ledger_db, "acquire", granted)
+        grant = await self._acquire(self._ledger())
+        assert grant is not None
+        assert grant.voucher == "v" * 64
+
+    @pytest.mark.parametrize(
+        "ledger_ahead",
+        [
+            # Measured on 2026-12-04: this host's Docker VM ran 693 s ahead of the host.
+            timedelta(seconds=693),
+            timedelta(seconds=-60),
+            timedelta(0),
+        ],
+    )
+    async def test_the_lease_is_counted_on_the_peps_clock_from_when_it_asked(
+        self, monkeypatch: pytest.MonkeyPatch, ledger_ahead: timedelta
+    ) -> None:
+        """Spec 04 §9.4: no clock offset moves the end of a PEP login's lease.
+
+        The lease is stamped on the ledger's clock, and the PEP counts its life from the
+        instant it sent the `ACQUIRE`.
+        """
+        from types import SimpleNamespace
+
+        from agentiam_controlplane.db import ledger as ledger_db
+
+        sent: list[datetime] = []
+
+        async def granted(*_: object, **kw: object) -> object:
+            now = kw["now"]
+            assert isinstance(now, datetime)
+            sent.append(now)
+            ledger_now = now + ledger_ahead
+            return SimpleNamespace(
+                id=uuid.uuid4(),
+                granted=Decimal(100),
+                granted_at=ledger_now,
+                expires_at=ledger_now + timedelta(seconds=60),
+                voucher=None,
+            )
+
+        monkeypatch.setattr(ledger_db, "acquire", granted)
+        grant = await self._acquire(self._ledger())
+        assert grant is not None
+        assert grant.expires_at == sent[0] + timedelta(seconds=60)
 
     async def test_other_failures_still_raise(self, monkeypatch: pytest.MonkeyPatch) -> None:
         # Only "nothing left" means None. A dead database is not an empty pool, and turning

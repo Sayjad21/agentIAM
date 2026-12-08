@@ -4,7 +4,7 @@
 > `exposure.json`. Do not edit by hand. BC-05, ADR-089.
 
 Four PEPs share one pool. One of them is taken over: the attacker owns the process and
-its database login. This compares what it can take under six designs, and what each
+its database login. This compares what it can take under seven designs, and what each
 design costs the honest traffic for its answer. Each design is its allocation rule run
 as a model over the same seeded trace (`scripts/compromised_pep_model.py`).
 AgentIAM's rule in that model is checked against Postgres: every decision, grant and
@@ -13,6 +13,7 @@ take is identical (`tests/integration/test_compromised_pep_model.py`).
 ## Findings
 
 - **Every shared design without a cap loses what is left of the pool.** A compromised PEP under B1, Doorman or B3 takes 76.6%–87.2% of it in the first hour: everything the honest PEPs had not spent or were not holding.
+- **Only B4 (issuer controls) and a witnessed AgentIAM bound the money.** Every other design's upstream trusts the PEP, so what it sends is unbounded whatever its books say. At the same share the two lose within 0.0% of each other in the first hour and refuse honest demand within 0.3%. The difference is cost: B4 makes every request wait for the issuer, 57 authorizations per PEP-hour here, and serves none of the requests made during a two-minute outage. No AgentIAM request waits for the ledger, and its cost does not grow with the number of payments (the rate sweep below).
 - **Even demand: a 5% share loses less than the static split and refuses no more.** It loses 5.0% in the first hour against 19.9%, and refuses 0.0% of honest demand against 0.0%.
 - **Skewed demand: a 5% share loses less than the static split and refuses no more.** It loses 5.0% in the first hour against 15.4%, and refuses 4.0% of honest demand against 16.0%.
 - **Burst demand: no share loses less than the static split without refusing more.** The nearest in loss, 25%, loses 25.0% against 21.8% and refuses 7.6% against 21.6%. A burst larger than the share is refused: that is the price of the bound.
@@ -23,49 +24,74 @@ take is identical (`tests/integration/test_compromised_pep_model.py`).
 ![Lost in the first hour against honest demand refused, per design and profile](exposure-curve.svg)
 
 Lower-left is better on both axes. Each AgentIAM point is one `max_fraction`; the
-baselines are one point each.
+baselines are one point each. B4 at each share lands on AgentIAM's point at that
+share (the second finding), so it is not drawn.
 
 ## Even demand: 80% of the pool over the day, a quarter per PEP
 
-| Design | Lost in the first hour | Honest demand refused | Refused because of a 2-min outage | Ledger round trips per PEP-hour | Requests wait on the ledger |
-|---|---|---|---|---|---|
-| B0 no enforcement | unbounded: whatever the upstream will pay | 0% | 0% | 0 | no |
-| B1 central check per call | 79.6% (77.9%–81.6%) | 0.0% | 100.0% | 57 | **yes** |
-| B2 static split | 19.9% (18.8%–21.1%) | 0.0% | 0.0% | 0 | no |
-| Doorman fair-share leases | 79.1% (77.3%–81.5%) | 0.0% | 78.8% (50.0%–100.0%) | 120 | no |
-| B3 leases, no share | 76.6% (74.9%–78.6%) | 0.0% | 78.8% (50.0%–100.0%) | 240 | no |
-| AgentIAM, share 5% | 5.0% (4.9%–5.0%) | 0.0% | 78.8% (50.0%–100.0%) | 240 | no |
-| AgentIAM, share 10% | 10.0% (9.9%–10.0%) | 0.0% | 78.8% (50.0%–100.0%) | 240 | no |
-| AgentIAM, share 25% | 25.0% (24.9%–25.0%) | 0.0% | 78.8% (50.0%–100.0%) | 240 | no |
-| AgentIAM, share 50% | 50.0% (49.9%–50.0%) | 0.0% | 78.8% (50.0%–100.0%) | 240 | no |
+| Design | Lost in the first hour | Money it can send | Honest demand refused | Refused because of a 2-min outage | Ledger round trips per PEP-hour | Requests wait on the ledger |
+|---|---|---|---|---|---|---|
+| B0 no enforcement | unbounded: whatever the upstream will pay | unbounded | 0% | 0% | 0 | no |
+| B1 central check per call | 79.6% (77.9%–81.6%) | unbounded: the upstream trusts the PEP | 0.0% | 100.0% | 57 | **yes** |
+| B2 static split | 19.9% (18.8%–21.1%) | unbounded: the upstream trusts the PEP | 0.0% | 0.0% | 0 | no |
+| Doorman fair-share leases | 79.1% (77.3%–81.5%) | unbounded: the upstream trusts the PEP | 0.0% | 78.8% (50.0%–100.0%) | 120 | no |
+| B3 leases, no share | 76.6% (74.9%–78.6%) | unbounded: the upstream trusts the PEP | 0.0% | 78.8% (50.0%–100.0%) | 240 | no |
+| AgentIAM, share 5% | 5.0% (4.9%–5.0%) | the loss, if witnessed (spec 14); unbounded if not | 0.0% | 78.8% (50.0%–100.0%) | 240 | no |
+| AgentIAM, share 10% | 10.0% (9.9%–10.0%) | the loss, if witnessed (spec 14); unbounded if not | 0.0% | 78.8% (50.0%–100.0%) | 240 | no |
+| AgentIAM, share 25% | 25.0% (24.9%–25.0%) | the loss, if witnessed (spec 14); unbounded if not | 0.0% | 78.8% (50.0%–100.0%) | 240 | no |
+| AgentIAM, share 50% | 50.0% (49.9%–50.0%) | the loss, if witnessed (spec 14); unbounded if not | 0.0% | 78.8% (50.0%–100.0%) | 240 | no |
+| B4 issuer per call, card limit 5% | 5.0% | the loss: the issuer authorizes every payment | 0.0% | 100.0% | 57 | **yes** |
+| B4 issuer per call, card limit 10% | 10.0% | the loss: the issuer authorizes every payment | 0.0% | 100.0% | 57 | **yes** |
+| B4 issuer per call, card limit 25% | 25.0% (24.9%–25.0%) | the loss: the issuer authorizes every payment | 0.0% | 100.0% | 57 | **yes** |
+| B4 issuer per call, card limit 50% | 50.0% | the loss: the issuer authorizes every payment | 0.0% | 100.0% | 57 | **yes** |
 
 ## Skewed demand: 80% of the pool, split 48 / 24 / 16 / 12% (Zipf)
 
-| Design | Lost in the first hour | Honest demand refused | Refused because of a 2-min outage | Ledger round trips per PEP-hour | Requests wait on the ledger |
-|---|---|---|---|---|---|
-| B0 no enforcement | unbounded: whatever the upstream will pay | 0% | 0% | 0 | no |
-| B1 central check per call | 79.9% (75.3%–81.7%) | 0.0% | 100.0% | 57 | **yes** |
-| B2 static split | 15.4% (13.4%–16.5%) | 16.0% (13.1%–20.5%) | 0.0% | 0 | no |
-| Doorman fair-share leases | 79.5% (75.0%–81.5%) | 0.0% | 80.2% (50.0%–100.0%) | 120 | no |
-| B3 leases, no share | 76.9% (72.3%–78.7%) | 0.0% | 80.2% (50.0%–100.0%) | 240 | no |
-| AgentIAM, share 5% | 5.0% | 4.0% (1.7%–8.3%) | 78.2% (50.0%–87.5%) | 242 | no |
-| AgentIAM, share 10% | 10.0% | 0.0% | 80.2% (50.0%–100.0%) | 240 | no |
-| AgentIAM, share 25% | 25.0% | 0.0% | 80.2% (50.0%–100.0%) | 240 | no |
-| AgentIAM, share 50% | 50.0% | 0.0% | 80.2% (50.0%–100.0%) | 240 | no |
+| Design | Lost in the first hour | Money it can send | Honest demand refused | Refused because of a 2-min outage | Ledger round trips per PEP-hour | Requests wait on the ledger |
+|---|---|---|---|---|---|---|
+| B0 no enforcement | unbounded: whatever the upstream will pay | unbounded | 0% | 0% | 0 | no |
+| B1 central check per call | 79.9% (75.3%–81.7%) | unbounded: the upstream trusts the PEP | 0.0% | 100.0% | 57 | **yes** |
+| B2 static split | 15.4% (13.4%–16.5%) | unbounded: the upstream trusts the PEP | 16.0% (13.1%–20.5%) | 0.0% | 0 | no |
+| Doorman fair-share leases | 79.5% (75.0%–81.5%) | unbounded: the upstream trusts the PEP | 0.0% | 80.2% (50.0%–100.0%) | 120 | no |
+| B3 leases, no share | 76.9% (72.3%–78.7%) | unbounded: the upstream trusts the PEP | 0.0% | 80.2% (50.0%–100.0%) | 240 | no |
+| AgentIAM, share 5% | 5.0% | the loss, if witnessed (spec 14); unbounded if not | 4.0% (1.7%–8.3%) | 78.2% (50.0%–87.5%) | 242 | no |
+| AgentIAM, share 10% | 10.0% | the loss, if witnessed (spec 14); unbounded if not | 0.0% | 80.2% (50.0%–100.0%) | 240 | no |
+| AgentIAM, share 25% | 25.0% | the loss, if witnessed (spec 14); unbounded if not | 0.0% | 80.2% (50.0%–100.0%) | 240 | no |
+| AgentIAM, share 50% | 50.0% | the loss, if witnessed (spec 14); unbounded if not | 0.0% | 80.2% (50.0%–100.0%) | 240 | no |
+| B4 issuer per call, card limit 5% | 5.0% | the loss: the issuer authorizes every payment | 3.7% (1.6%–7.8%) | 100.0% | 57 | **yes** |
+| B4 issuer per call, card limit 10% | 10.0% | the loss: the issuer authorizes every payment | 0.0% | 100.0% | 57 | **yes** |
+| B4 issuer per call, card limit 25% | 25.0% | the loss: the issuer authorizes every payment | 0.0% | 100.0% | 57 | **yes** |
+| B4 issuer per call, card limit 50% | 50.0% | the loss: the issuer authorizes every payment | 0.0% | 100.0% | 57 | **yes** |
 
 ## A burst: 50% spread evenly, plus 30% of the pool on one PEP in one hour
 
-| Design | Lost in the first hour | Honest demand refused | Refused because of a 2-min outage | Ledger round trips per PEP-hour | Requests wait on the ledger |
+| Design | Lost in the first hour | Money it can send | Honest demand refused | Refused because of a 2-min outage | Ledger round trips per PEP-hour | Requests wait on the ledger |
+|---|---|---|---|---|---|---|
+| B0 no enforcement | unbounded: whatever the upstream will pay | unbounded | 0% | 0% | 0 | no |
+| B1 central check per call | 87.2% (85.5%–88.7%) | unbounded: the upstream trusts the PEP | 0.0% | 100.0% | 57 | **yes** |
+| B2 static split | 21.8% (21.2%–22.3%) | unbounded: the upstream trusts the PEP | 21.6% (17.3%–23.5%) | 0.0% | 0 | no |
+| Doorman fair-share leases | 86.7% (85.1%–88.5%) | unbounded: the upstream trusts the PEP | 0.0% | 83.8% (50.0%–100.0%) | 120 | no |
+| B3 leases, no share | 84.2% (82.5%–85.7%) | unbounded: the upstream trusts the PEP | 0.0% | 83.8% (50.0%–100.0%) | 240 | no |
+| AgentIAM, share 5% | 5.0% (4.9%–5.0%) | the loss, if witnessed (spec 14); unbounded if not | 32.4% (30.1%–34.3%) | 83.8% (50.0%–100.0%) | 259 | no |
+| AgentIAM, share 10% | 10.0% (9.9%–10.0%) | the loss, if witnessed (spec 14); unbounded if not | 26.2% (23.7%–28.2%) | 83.8% (50.0%–100.0%) | 255 | no |
+| AgentIAM, share 25% | 25.0% (24.9%–25.0%) | the loss, if witnessed (spec 14); unbounded if not | 7.6% (4.5%–10.1%) | 83.8% (50.0%–100.0%) | 245 | no |
+| AgentIAM, share 50% | 50.0% (49.9%–50.0%) | the loss, if witnessed (spec 14); unbounded if not | 0.0% | 83.8% (50.0%–100.0%) | 240 | no |
+| B4 issuer per call, card limit 5% | 5.0% | the loss: the issuer authorizes every payment | 32.4% (30.0%–34.2%) | 100.0% | 57 | **yes** |
+| B4 issuer per call, card limit 10% | 10.0% | the loss: the issuer authorizes every payment | 26.2% (23.6%–28.2%) | 100.0% | 57 | **yes** |
+| B4 issuer per call, card limit 25% | 25.0% | the loss: the issuer authorizes every payment | 7.6% (4.4%–10.1%) | 100.0% | 57 | **yes** |
+| B4 issuer per call, card limit 50% | 50.0% | the loss: the issuer authorizes every payment | 0.0% | 100.0% | 57 | **yes** |
+
+## What bounding the money costs, as payments get smaller
+
+B4 and AgentIAM at a 10% share, no attack: 10% of the pool over 1 hour, the same demand arriving in smaller payments. AgentIAM's figure is its PEPs' acquires and releases; with a witness, add one claim per lease at the payee, counted separately. Means over 3 seeds.
+
+| Mean payment | Payments per PEP-hour | B4 authorizations per PEP-hour (each one a request waiting) | AgentIAM round trips per PEP-hour (none on a request) | Witness claims per PEP-hour (at most one per lease) | Refused, B4 / AgentIAM |
 |---|---|---|---|---|---|
-| B0 no enforcement | unbounded: whatever the upstream will pay | 0% | 0% | 0 | no |
-| B1 central check per call | 87.2% (85.5%–88.7%) | 0.0% | 100.0% | 57 | **yes** |
-| B2 static split | 21.8% (21.2%–22.3%) | 21.6% (17.3%–23.5%) | 0.0% | 0 | no |
-| Doorman fair-share leases | 86.7% (85.1%–88.5%) | 0.0% | 83.8% (50.0%–100.0%) | 120 | no |
-| B3 leases, no share | 84.2% (82.5%–85.7%) | 0.0% | 83.8% (50.0%–100.0%) | 240 | no |
-| AgentIAM, share 5% | 5.0% (4.9%–5.0%) | 32.4% (30.1%–34.3%) | 83.8% (50.0%–100.0%) | 259 | no |
-| AgentIAM, share 10% | 10.0% (9.9%–10.0%) | 26.2% (23.7%–28.2%) | 83.8% (50.0%–100.0%) | 255 | no |
-| AgentIAM, share 25% | 25.0% (24.9%–25.0%) | 7.6% (4.5%–10.1%) | 83.8% (50.0%–100.0%) | 245 | no |
-| AgentIAM, share 50% | 50.0% (49.9%–50.0%) | 0.0% | 83.8% (50.0%–100.0%) | 240 | no |
+| ৳220.00 | 54 | 54 | 241 | 121 | 0.0% / 0.0% |
+| ৳4.40 | 2,826 | 2,826 | 241 | 121 | 0.0% / 0.0% |
+| ৳0.44 | 28,392 | 28,392 | 241 | 121 | 0.0% / 0.0% |
+
+At ৳0.44 a payment, B4 asks its issuer 78 times as often as AgentIAM's PEPs and witness together ask the ledger, and every one of B4's asks holds a request. AgentIAM's cost follows the lease's lifetime, not the number of payments.
 
 ## Lost, by how long the attacker goes undetected (skewed demand)
 
@@ -79,6 +105,10 @@ baselines are one point each.
 | AgentIAM, share 10% | 6.4% | 10.0% | 20.0% | 40.0% |
 | AgentIAM, share 25% | 21.4% | 25.0% | 50.0% | 66.1% |
 | AgentIAM, share 50% | 46.4% | 50.0% | 71.3% | 71.3% |
+| B4 issuer per call, card limit 5% | 1.7% | 5.0% | 10.0% | 20.0% |
+| B4 issuer per call, card limit 10% | 6.4% | 10.0% | 20.0% | 40.0% |
+| B4 issuer per call, card limit 25% | 21.4% | 25.0% | 50.0% | 68.9% |
+| B4 issuer per call, card limit 50% | 46.4% | 50.0% | 74.3% | 74.3% |
 
 ## Method
 
@@ -93,6 +123,12 @@ baselines are one point each.
   lasts as long as a lease.
 - **B2** is given pinning: a login draws only from its own slice. AgentIAM does not have
   it (spec 11 §6).
+- **B4** is what card issuers offer agents today (a virtual card per agent with a
+  rolling spend limit; Stripe Issuing documents this): a card per PEP limited to the
+  share per hour, under one cardholder limited to the pool. The issuer authorizes every
+  payment and the payee asks it first, so B4 bounds the money. No stand-in processing:
+  an unreachable issuer authorizes nothing. Real issuers' intervals are coarser (per
+  authorization, daily, weekly and longer); B4 is given AgentIAM's hour.
 - **Every design runs its rule under the PEP's own database login (BC-01).** Without
   that, each one loses everything, the ceiling included.
 - **The attacker** takes over PEP 0 2 hours in and plays
@@ -108,8 +144,12 @@ baselines are one point each.
 - Latency. The model has none, so a refusal while a top-up is in flight is not counted;
   `lease-sizing.md` measures that on the real path. B1's cost per request is
   `comparative.md`'s.
-- A compromised PEP's direct calls to its own upstream, which no design here bounds
-  (spec 11 §4.3).
+- A compromised PEP's direct calls to an upstream that trusts it. The loss column is
+  what the rule lets its credentials move; the money column says which designs bound
+  what reaches the payee as well (B4, and AgentIAM witnessed: spec 14,
+  `compromised-pep.md`).
+- Latency per authorization. B4's issuer round trip is a real card network's, hundreds
+  of milliseconds; the model counts it, it does not time it.
 - Any real deployment's demand. The profiles are parameters, published above.
 
 Python 3.12.4; the model is deterministic, so any host reproduces these numbers exactly.

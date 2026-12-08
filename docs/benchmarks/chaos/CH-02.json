@@ -1,0 +1,109 @@
+{
+  "scenario": "CH-02",
+  "title": "Kill Redis for 30 s",
+  "expected": "revocation falls back to pull; leases unaffected",
+  "run_id": "dade3f05-fe4b-476c-97e3-3931c53321b4",
+  "started_at": "2026-12-05T10:01:24.238195+00:00",
+  "duration_s": 36.31,
+  "invariant": {
+    "interval_s": 0.25,
+    "samples": 142,
+    "held": 142,
+    "violated": 0,
+    "unavailable": 0,
+    "violations": [],
+    "unavailable_reasons": []
+  },
+  "timeline": [
+    {
+      "t_s": 0.0,
+      "event": "scenario started"
+    },
+    {
+      "t_s": 1.566,
+      "event": "stopping Redis"
+    },
+    {
+      "t_s": 2.227,
+      "event": "child revoked in the database"
+    },
+    {
+      "t_s": 33.033,
+      "event": "starting Redis"
+    },
+    {
+      "t_s": 36.308,
+      "event": "scenario ended"
+    },
+    {
+      "t_s": 36.308,
+      "event": "final sweep"
+    }
+  ],
+  "measurements": {
+    "child_paid_before_the_pull": 3,
+    "child_refused_after_s": 0.8270502999948803,
+    "root_served_during_outage": 116,
+    "root_refused_during_outage": 0,
+    "served": 129,
+    "committed": "1290.0000",
+    "final_sweep_readable": true
+  },
+  "loads": [
+    {
+      "label": "before",
+      "sent": 4,
+      "ok": 4,
+      "dropped": 0,
+      "by_status": {
+        "200": 4
+      },
+      "by_reason": {},
+      "errors": [],
+      "latency_ms": {
+        "p50": 5.026,
+        "p99": 6.405,
+        "max": 6.405,
+        "mean": 5.407
+      }
+    },
+    {
+      "label": "root during the outage",
+      "sent": 116,
+      "ok": 116,
+      "dropped": 0,
+      "by_status": {
+        "200": 116
+      },
+      "by_reason": {},
+      "errors": [],
+      "latency_ms": {
+        "p50": 4.387,
+        "p99": 8.323,
+        "max": 9.492,
+        "mean": 4.686
+      }
+    },
+    {
+      "label": "after",
+      "sent": 4,
+      "ok": 4,
+      "dropped": 0,
+      "by_status": {
+        "200": 4
+      },
+      "by_reason": {},
+      "errors": [],
+      "latency_ms": {
+        "p50": 4.167,
+        "p99": 7.414,
+        "max": 7.414,
+        "mean": 5.345
+      }
+    }
+  ],
+  "notes": [
+    "RedisRevocationSet as deployed, pulling GET /v1/revocations every 1 s with a 3 s staleness limit. A child token revoked in the database during the outage, with no publisher: only the pull can carry it."
+  ],
+  "verdict": "held"
+}

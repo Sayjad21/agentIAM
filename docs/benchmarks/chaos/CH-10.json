@@ -2,9 +2,9 @@
   "scenario": "CH-10",
   "title": "Rolling restart under load",
   "expected": "zero dropped requests; invariant holds",
-  "run_id": "9bd571be-a6c7-4a62-ab2a-9d88a9574ec3",
-  "started_at": "2026-10-18T11:40:17.075522+00:00",
-  "duration_s": 3.59,
+  "run_id": "12e2e2c3-5c61-4a9d-ac02-6ad7ae218f19",
+  "started_at": "2026-12-05T10:04:55.276735+00:00",
+  "duration_s": 3.594,
   "invariant": {
     "interval_s": 0.25,
     "samples": 15,
@@ -20,85 +20,85 @@
       "event": "scenario started"
     },
     {
-      "t_s": 0.524,
+      "t_s": 0.535,
       "event": "draining pep-roll-0"
     },
     {
-      "t_s": 0.524,
+      "t_s": 0.54,
       "event": "stopping pep-roll-0 (RELEASE)"
     },
     {
-      "t_s": 1.298,
+      "t_s": 1.279,
       "event": "starting pep-roll-0 (ACQUIRE)"
     },
     {
-      "t_s": 1.349,
+      "t_s": 1.372,
       "event": "pep-roll-0 back in rotation"
     },
     {
-      "t_s": 1.349,
+      "t_s": 1.372,
       "event": "draining pep-roll-1"
     },
     {
-      "t_s": 1.349,
+      "t_s": 1.372,
       "event": "stopping pep-roll-1 (RELEASE)"
     },
     {
-      "t_s": 2.132,
+      "t_s": 2.165,
       "event": "starting pep-roll-1 (ACQUIRE)"
     },
     {
-      "t_s": 2.192,
+      "t_s": 2.243,
       "event": "pep-roll-1 back in rotation"
     },
     {
-      "t_s": 2.192,
+      "t_s": 2.243,
       "event": "draining pep-roll-2"
     },
     {
-      "t_s": 2.192,
+      "t_s": 2.243,
       "event": "stopping pep-roll-2 (RELEASE)"
     },
     {
-      "t_s": 2.972,
+      "t_s": 2.99,
       "event": "starting pep-roll-2 (ACQUIRE)"
     },
     {
-      "t_s": 3.04,
+      "t_s": 3.069,
       "event": "pep-roll-2 back in rotation"
     },
     {
-      "t_s": 3.582,
+      "t_s": 3.583,
       "event": "settlement queues drained"
     },
     {
-      "t_s": 3.588,
+      "t_s": 3.592,
       "event": "scenario ended"
     },
     {
-      "t_s": 3.588,
+      "t_s": 3.592,
       "event": "final sweep"
     }
   ],
   "measurements": {
     "leased_with_three_instances": "15000.0000",
     "restarts": 3,
-    "requests_sent": 188,
+    "requests_sent": 216,
     "requests_dropped": 0,
     "sweeps_during_restarts": 12,
     "settlement_backlog_when_load_stopped": 2,
     "settlement_counters": {
-      "applied": 97,
+      "applied": 113,
       "declined": 0,
       "dropped": 0,
       "failed_attempts": 0,
       "still_pending": 0,
       "shutdown_timeouts": 0
     },
-    "leased_after_restarts": "14515.0000",
-    "committed_after_restarts": "940.0000",
-    "spent_locally": "940.0000",
-    "pool_available_after_restarts": "184545.0000",
+    "leased_after_restarts": "14435.0000",
+    "committed_after_restarts": "1080.0000",
+    "spent_locally": "1080.0000",
+    "pool_available_after_restarts": "184485.0000",
     "lease_rows_by_state": {
       "active": 3,
       "released": 3
@@ -108,19 +108,19 @@
   "loads": [
     {
       "label": "continuous load across the restart",
-      "sent": 188,
-      "ok": 188,
+      "sent": 216,
+      "ok": 216,
       "dropped": 0,
       "by_status": {
-        "200": 188
+        "200": 216
       },
       "by_reason": {},
       "errors": [],
       "latency_ms": {
-        "p50": 4.603,
-        "p99": 9.012,
-        "max": 9.265,
-        "mean": 4.764
+        "p50": 8.432,
+        "p99": 17.991,
+        "max": 20.875,
+        "mean": 8.307
       }
     }
   ],
@@ -128,7 +128,7 @@
     "An instance is the whole PEP object graph rebuilt, with a real RELEASE and a real ACQUIRE against Postgres, but not a new OS process. CH-3 is the real-process scenario. The risk a rolling restart carries is in the ledger, which is fully exercised here.",
     "Two throughput observations from tuning this scenario, both unrelated to restarts and both the PEP correctly failing closed. (1) With the lease at 500 and four workers, the low-water mark leaves 25 payments of headroom and the load spent it before the top-up's ACQUIRE landed \u2014 14 LEASE_UNAVAILABLE in 10,434 requests; that is the case T-015 (adaptive lease sizing, deferred) exists for. (2) Settlement cost one LEDGER_COMMIT per reservation, each taking FOR UPDATE on the same pool row, so three instances serialized; since `LeasePool._release` drains the queue before retiring a lease, a backlog larger than a lease's spending stalled the top-up behind it \u2014 7,053 refusals in 21,006 requests at concurrency=4, pace=5 ms.",
     "(2) is fixed. T-053 batches settlements sharing a lease into one transaction (`ledger_commit_batch`), so N lock acquisitions became one. Re-measured at the same concurrency=4, pace=5 ms that produced 7,053 refusals in 21,006 requests (33.6%): **22 in 1,083 (2.0%)**, a 17x reduction in refusal rate. At this scenario's committed paced load the settlement backlog when traffic stopped fell from 442 to 10. What remains is (1), which is lease sizing and belongs to T-015.",
-    "188 requests spent 940.0000, and the ledger agrees: committed=940.0000 across 3 restarts. Before T-052 this read committed=0 \u2014 no production caller reached LEDGER_COMMIT, so every RELEASE returned spent budget to the pool. Closed by `agentiam_pep.settlement`."
+    "216 requests spent 1080.0000, and the ledger agrees: committed=1080.0000 across 3 restarts. Before T-052 this read committed=0 \u2014 no production caller reached LEDGER_COMMIT, so every RELEASE returned spent budget to the pool. Closed by `agentiam_pep.settlement`."
   ],
   "verdict": "held"
 }

@@ -1,14 +1,14 @@
 {
   "scenario": "CH-04-shutdown",
   "title": "Partition PEP <-> ledger \u2014 graceful shutdown",
-  "expected": "a partitioned PEP cannot complete `LeasePool.aclose()`",
-  "run_id": "83a27f8d-9385-4e22-9264-13f2ad7e6902",
-  "started_at": "2026-10-18T11:39:55.812974+00:00",
-  "duration_s": 5.178,
+  "expected": "a partitioned PEP's `LeasePool.aclose()` completes within a bound, without the partition healing",
+  "run_id": "62d6b177-6240-4ba8-a069-d34f4a4e9ceb",
+  "started_at": "2026-12-05T10:02:12.596589+00:00",
+  "duration_s": 35.349,
   "invariant": {
     "interval_s": 0.25,
-    "samples": 22,
-    "held": 22,
+    "samples": 135,
+    "held": 135,
     "violated": 0,
     "unavailable": 0,
     "violations": [],
@@ -20,30 +20,32 @@
       "event": "scenario started"
     },
     {
-      "t_s": 0.146,
+      "t_s": 0.133,
       "event": "cutting, then asking the pool to close"
     },
     {
-      "t_s": 5.152,
-      "event": "healing; the pending shutdown should now complete"
+      "t_s": 35.26,
+      "event": "healing"
     },
     {
-      "t_s": 5.175,
+      "t_s": 35.26,
       "event": "scenario ended"
     },
     {
-      "t_s": 5.175,
+      "t_s": 35.264,
       "event": "final sweep"
     }
   ],
   "measurements": {
-    "graceful_close_completed_within_5s": false,
-    "graceful_close_completed_after_heal": true,
+    "graceful_close_completed_while_partitioned": true,
+    "graceful_close_seconds": 35.1,
+    "leases_kept_owing": 1,
+    "graceful_close_raised": null,
     "final_sweep_readable": true
   },
   "loads": [],
   "notes": [
-    "A partitioned PEP cannot complete a graceful shutdown: `aclose()` drains in-flight top-ups and then RELEASEs, and both need the ledger. Worse, the timeout meant to bound it does not: `asyncio.wait_for` cancels into SQLAlchemy's greenlet bridge while asyncpg is blocked on the dead socket, and the driver's own rollback/close needs that same socket \u2014 measured stuck for 5 minutes against a 5 s bound. Healing the partition is what releases it. The stranded lease is bounded by TTL + S (CH-3), so this costs availability on restart, not correctness. See STATUS.md gap 21."
+    "Until ADR-095 a partitioned PEP could not complete a graceful shutdown: `aclose()` drains in-flight top-ups and then RELEASEs, both need the ledger, and nothing bounded a ledger call; only healing the partition released it. Every ledger statement and connect is now bounded at 5 s, and a connection whose statement timed out is aborted rather than closed gracefully, because asyncpg's graceful close waits for a cancel request that a black hole never answers. The shutdown now ends inside the partition, mostly spent in ADR-094's wait for the owed settlement; the pool then keeps the lease for the reaper, so it strands for at most TTL + S, as in CH-3."
   ],
   "verdict": "held"
 }

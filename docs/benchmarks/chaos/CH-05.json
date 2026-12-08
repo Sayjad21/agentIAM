@@ -1,0 +1,92 @@
+{
+  "scenario": "CH-05",
+  "title": "500 ms latency on the ledger",
+  "expected": "top-ups slow, decisions unaffected",
+  "run_id": "69901314-bc2a-4611-b5ac-d261a8c266f2",
+  "started_at": "2026-12-05T10:02:51.927233+00:00",
+  "duration_s": 15.984,
+  "invariant": {
+    "interval_s": 0.25,
+    "samples": 64,
+    "held": 64,
+    "violated": 0,
+    "unavailable": 0,
+    "violations": [],
+    "unavailable_reasons": []
+  },
+  "timeline": [
+    {
+      "t_s": 0.0,
+      "event": "scenario started"
+    },
+    {
+      "t_s": 3.599,
+      "event": "latency on"
+    },
+    {
+      "t_s": 15.748,
+      "event": "latency off"
+    },
+    {
+      "t_s": 15.981,
+      "event": "scenario ended"
+    },
+    {
+      "t_s": 15.981,
+      "event": "final sweep"
+    }
+  ],
+  "measurements": {
+    "decision_p99_ms_healthy": 9.795,
+    "decision_p99_ms_slow_ledger": 6.682,
+    "served_with_a_slow_ledger": 128,
+    "refused_waiting_for_a_top_up": 72,
+    "chunks_delayed": 132,
+    "paid": "1880.0000",
+    "committed": "1880.0000",
+    "final_sweep_readable": true
+  },
+  "loads": [
+    {
+      "label": "healthy",
+      "sent": 60,
+      "ok": 60,
+      "dropped": 0,
+      "by_status": {
+        "200": 60
+      },
+      "by_reason": {},
+      "errors": [],
+      "latency_ms": {
+        "p50": 4.784,
+        "p99": 9.795,
+        "max": 9.795,
+        "mean": 5.052
+      }
+    },
+    {
+      "label": "500 ms ledger",
+      "sent": 200,
+      "ok": 128,
+      "dropped": 0,
+      "by_status": {
+        "200": 128,
+        "429": 72
+      },
+      "by_reason": {
+        "LEASE_UNAVAILABLE": 72
+      },
+      "errors": [],
+      "latency_ms": {
+        "p50": 4.105,
+        "p99": 6.682,
+        "max": 19.555,
+        "mean": 4.026
+      }
+    }
+  ],
+  "notes": [
+    "The fault proxy's LATENCY mode, 250 ms each way on every chunk of the PEP's ledger connection (a TCP proxy, not netem: ADR-049). Payments of 10 at 20 a second against leases of 500, so a top-up is due every 2.5 s."
+  ],
+  "verdict": "held"
+}

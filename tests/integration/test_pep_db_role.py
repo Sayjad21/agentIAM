@@ -455,22 +455,34 @@ class TestTheSliceIsBoundedInTime:
                 )
         assert (await _budget(logins.owner, budget_id)).leased == Decimal(0)
 
-    async def test_a_caller_clock_far_ahead_of_the_ledger_is_refused(self, logins: Logins) -> None:
-        """Otherwise `now = year 3000` would hold a slice away from the pool forever."""
+    @pytest.mark.parametrize(
+        "ahead", [timedelta(minutes=10), datetime(3000, 1, 1, tzinfo=UTC) - _ledger_now()]
+    )
+    async def test_a_caller_clock_far_ahead_cannot_hold_a_slice_past_the_ttl(
+        self, logins: Logins, ahead: timedelta
+    ) -> None:
+        """Otherwise `now = year 3000` would hold a slice away from the pool forever.
+
+        Until `0016` that was stopped by refusing the clock; since then the ledger stamps a PEP
+        login's lease on its own clock (spec 04 §9.4), so the clock cannot move the expiry and an
+        honest PEP whose clock is ahead is no longer refused every lease.
+        """
         mandate_id = uuid.uuid4()
-        budget_id = await make_budget(logins.owner, mandate_id=mandate_id, total=Decimal(100))
+        await make_budget(logins.owner, mandate_id=mandate_id, total=Decimal(100))
         async with make_session_factory(logins.pep_a)() as session:
-            with pytest.raises(DBAPIError):
-                await acquire(
-                    session,
-                    mandate_id=mandate_id,
-                    dimension="spend_bdt",
-                    requested=Decimal(10),
-                    pep_id="pep-a",
-                    ttl=_TTL,
-                    now=_ledger_now() + timedelta(minutes=10),
-                )
-        assert (await _budget(logins.owner, budget_id)).leased == Decimal(0)
+            lease = await acquire(
+                session,
+                mandate_id=mandate_id,
+                dimension="spend_bdt",
+                requested=Decimal(10),
+                pep_id="pep-a",
+                ttl=_TTL,
+                now=_ledger_now() + ahead,
+            )
+        ledger_now = await _ledger_clock(logins.owner)
+        assert lease.granted == Decimal(10)
+        assert ledger_now - _TTL <= lease.granted_at <= ledger_now
+        assert lease.expires_at == lease.granted_at + _TTL
 
     async def test_a_caller_clock_within_the_skew_allowance_is_accepted(
         self, logins: Logins
@@ -488,6 +500,113 @@ class TestTheSliceIsBoundedInTime:
                 now=_ledger_now() + timedelta(seconds=2),
             )
         assert lease.granted == Decimal(10)
+
+
+# ---------------------------------------------------------------------------
+# A lease runs on the ledger's clock — GAP-C, spec 04 §9.4, ADR-093
+# ---------------------------------------------------------------------------
+
+
+async def _ledger_clock(engine: AsyncEngine) -> datetime:
+    async with engine.connect() as conn:
+        value = (await conn.execute(text("SELECT clock_timestamp()"))).scalar_one()
+    assert isinstance(value, datetime)
+    return value
+
+
+class TestALeaseRunsOnTheLedgersClock:
+    """A PEP whose clock lags used to get a lease the reaper could reclaim while it still spent.
+
+    Before `0016`, `expires_at = p_now + ttl` on the PEP's clock, and the reaper compared it with
+    another. On 2026-12-04 this host's Docker VM ran 693 s ahead of the host: a lease a host-side
+    PEP took was past `expires_at + S` on arrival, so the reaper could hand the same budget to
+    another PEP while this one was still spending it (spec 04 §9.4).
+    """
+
+    #: Measured on the development host, 2026-12-04.
+    MEASURED_LAG = timedelta(seconds=693)
+
+    async def _lease(self, logins: Logins, now: datetime) -> tuple[LeaseRow, uuid.UUID]:
+        mandate_id = uuid.uuid4()
+        budget_id = await make_budget(logins.owner, mandate_id=mandate_id, total=Decimal(100))
+        async with make_session_factory(logins.pep_a)() as session:
+            lease = await acquire(
+                session,
+                mandate_id=mandate_id,
+                dimension="spend_bdt",
+                requested=Decimal(10),
+                pep_id="pep-a",
+                ttl=_TTL,
+                now=now,
+            )
+        return lease, budget_id
+
+    async def test_a_lagging_peps_lease_expires_on_the_ledgers_clock(self, logins: Logins) -> None:
+        before = await _ledger_clock(logins.owner)
+        lease, _ = await self._lease(logins, _ledger_now() - self.MEASURED_LAG)
+        after = await _ledger_clock(logins.owner)
+        assert before <= lease.granted_at <= after
+        assert lease.expires_at == lease.granted_at + _TTL
+
+    async def test_the_reaper_on_the_ledgers_clock_leaves_a_lagging_peps_live_lease(
+        self, logins: Logins
+    ) -> None:
+        lease, budget_id = await self._lease(logins, _ledger_now() - self.MEASURED_LAG)
+        async with make_session_factory(logins.owner)() as session:
+            assert lease.id not in await reap(session)
+        assert (await _budget(logins.owner, budget_id)).leased == Decimal(10)
+
+    async def test_the_reaper_on_the_ledgers_clock_takes_one_past_expiry_and_skew(
+        self, logins: Logins
+    ) -> None:
+        lease, budget_id = await self._lease(logins, _ledger_now())
+        async with logins.owner.begin() as conn:
+            # Time passing, on the ledger's clock: the lease ended 6 s ago, past S = 5 s.
+            await conn.execute(
+                text(
+                    "UPDATE leases SET expires_at = clock_timestamp() - interval '6 seconds' "
+                    "WHERE id = :id"
+                ),
+                {"id": lease.id},
+            )
+        async with make_session_factory(logins.owner)() as session:
+            assert lease.id in await reap(session)
+        assert (await _budget(logins.owner, budget_id)).leased == Decimal(0)
+
+    async def test_the_schema_owner_still_places_a_lease_in_time(self, logins: Logins) -> None:
+        """The owner keeps the caller's clock: how every other ledger test places a lease."""
+        mandate_id = uuid.uuid4()
+        await make_budget(logins.owner, mandate_id=mandate_id, total=Decimal(100))
+        placed = datetime(2026, 1, 1, tzinfo=UTC)
+        async with make_session_factory(logins.owner)() as session:
+            lease = await acquire(
+                session,
+                mandate_id=mandate_id,
+                dimension="spend_bdt",
+                requested=Decimal(10),
+                pep_id="owner",
+                ttl=_TTL,
+                now=placed,
+            )
+        assert (lease.granted_at, lease.expires_at) == (placed, placed + _TTL)
+
+    async def test_the_deployed_ledger_client_counts_from_when_it_asked(
+        self, logins: Logins
+    ) -> None:
+        """`SessionLedger`, end to end: a 693 s lag no longer moves where the PEP stops."""
+        mandate_id = uuid.uuid4()
+        await make_budget(logins.owner, mandate_id=mandate_id, total=Decimal(100))
+        sent = _ledger_now() - self.MEASURED_LAG
+        grant = await SessionLedger(make_session_factory(logins.pep_a)).acquire(
+            mandate_id=mandate_id,
+            dimension=BudgetDimension.SPEND_BDT,
+            requested=Decimal(10),
+            pep_id="pep-a",
+            ttl=_TTL,
+            now=sent,
+        )
+        assert grant is not None
+        assert grant.expires_at == sent + _TTL
 
 
 # ---------------------------------------------------------------------------
@@ -612,7 +731,18 @@ class TestALoginsShareIsCapped:
                 requested=Decimal(100),
                 pep_id="pep-a",
                 ttl=timedelta(seconds=10),
-                now=_ledger_now() - timedelta(minutes=5),
+                now=_ledger_now(),
+            )
+        async with logins.owner.begin() as conn:
+            # Time passing, on the ledger's clock. A lagging caller clock used to do this, and
+            # that was the hole: a PEP login's lease is stamped on the ledger's clock since
+            # `0016` (spec 04 §9.4).
+            await conn.execute(
+                text(
+                    "UPDATE leases SET expires_at = clock_timestamp() - interval '5 minutes' "
+                    "WHERE id = :id"
+                ),
+                {"id": lease.id},
             )
         async with make_session_factory(logins.owner)() as session:
             assert lease.id in await reap(session, now=_ledger_now())

@@ -367,6 +367,21 @@ class Pipeline:
         outcomes = getattr(self._drift_oracle, "outcomes", None)
         return dict(outcomes) if outcomes is not None else {}
 
+    def audit_health(self) -> dict[str, int]:
+        """The audit emitter's state, for `/metrics` (CH-12).
+
+        `backlog` is records buffered and not yet written; `write_failures` counts every failed
+        write, retried or not; `lost` counts records the sink rejected for good. A full audit
+        volume shows as a rising `write_failures` and a backlog at the buffer's capacity, which
+        is the point at which this PEP starts refusing (ADR-026).
+        """
+        emitter = self._emitter
+        return {
+            "backlog": int(getattr(emitter, "backlog", 0)),
+            "write_failures": int(getattr(emitter, "failed_batches", 0)),
+            "lost": int(getattr(emitter, "lost_records", 0)),
+        }
+
     def request_span(self) -> AbstractContextManager[Span | None]:
         """The whole-request span wrapping `authorize()`, `settle()`, and the upstream call.
 
@@ -647,6 +662,18 @@ class Pipeline:
                 else None
             ),
         )
+
+    def voucher_for(self, authorized: Authorized) -> str | None:
+        """The voucher of the lease that funded this call, if it has one (spec 14 §4).
+
+        The gateway sends it upstream with the call, so the witness that moves the money counts
+        the payment against the lease that paid for it. `None` for a call that reserved
+        nothing, so a read never discloses a voucher, and for a budget that is not witnessed.
+        """
+        if authorized.reservation is None:
+            return None
+        pool = authorized.pool or self._pools.get(authorized.token.mandate_id)
+        return None if pool is None else pool.voucher_for(authorized.reservation.lease_id)
 
     def settle(self, authorized: Authorized, *, actual: Decimal | None = None) -> None:
         """Step 9 — settle the reservation once the real amount is known.

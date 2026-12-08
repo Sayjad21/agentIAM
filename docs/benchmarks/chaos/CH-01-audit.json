@@ -2,20 +2,20 @@
   "scenario": "CH-01-audit",
   "title": "Kill Postgres for 30 s \u2014 the audit path",
   "expected": "every record buffered during the outage reaches the chain afterwards",
-  "run_id": "d650e7c9-d086-4614-809d-1f5ec615ed48",
-  "started_at": "2026-10-18T11:39:06.370129+00:00",
-  "duration_s": 31.508,
+  "run_id": "61f1d877-89a8-42ea-9ad6-21d1d34f9576",
+  "started_at": "2026-12-05T10:00:48.194197+00:00",
+  "duration_s": 31.68,
   "invariant": {
     "interval_s": 0.25,
-    "samples": 126,
+    "samples": 13,
     "held": 3,
     "violated": 0,
-    "unavailable": 123,
+    "unavailable": 10,
     "violations": [],
     "unavailable_reasons": [
       "InterfaceError: (sqlalchemy.dialects.postgresql.asyncpg.InterfaceError) <class 'asyncpg.exceptions._base.InterfaceError'>: connection is closed\n[SQL: \n    SELECT\n        b.id  ",
-      "OSError: Multiple exceptions: [Errno 111] Connect call failed ('::1', 58495, 0, 0), [Errno 111] Connect call failed ('127.0.0.1', 58495)",
-      "ConnectionResetError: [Errno 104] Connection reset by peer"
+      "ConnectionError: unexpected connection_lost() call",
+      "ConnectionRefusedError: [WinError 1225] The remote computer refused the network connection"
     ]
   },
   "timeline": [
@@ -24,34 +24,34 @@
       "event": "scenario started"
     },
     {
-      "t_s": 0.04,
+      "t_s": 0.058,
       "event": "stopping postgres"
     },
     {
-      "t_s": 30.902,
+      "t_s": 30.815,
       "event": "starting postgres"
     },
     {
-      "t_s": 31.506,
+      "t_s": 31.677,
       "event": "scenario ended"
     },
     {
-      "t_s": 31.506,
+      "t_s": 31.677,
       "event": "final sweep"
     }
   ],
   "measurements": {
     "records_before_outage": 1,
-    "allowed_while_unrecordable": 148,
-    "records_landed": 148,
-    "emitter_failed_batches": 60,
+    "allowed_while_unrecordable": 143,
+    "records_landed": 143,
+    "emitter_failed_batches": 7,
     "emitter_lost_records": 0,
     "emitter_dropped": 0,
     "final_sweep_readable": true
   },
   "loads": [],
   "notes": [
-    "Every one of the 148 records written while Postgres was stopped reached the chain after it came back (148 landed, 0 lost, 60 failed write attempts along the way). Before the fix this scenario measured the opposite: the emitter bounded every failure by max_retries and discarded the batch, so an outage was indistinguishable from a poison batch and the PEP kept authorizing requests it could no longer record. STATUS.md gap 20, now closed."
+    "Every one of the 143 records written while Postgres was stopped reached the chain after it came back (143 landed, 0 lost, 7 failed write attempts along the way). Before the fix this scenario measured the opposite: the emitter bounded every failure by max_retries and discarded the batch, so an outage was indistinguishable from a poison batch and the PEP kept authorizing requests it could no longer record. STATUS.md gap 20, now closed."
   ],
   "verdict": "held"
 }

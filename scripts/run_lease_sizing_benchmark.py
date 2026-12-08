@@ -249,6 +249,7 @@ async def measure(
             mandate_id=mandate_id,
             now=now,
             before_release=queue.drain,
+            owes=queue.owes,
         )
         await pool.prime(spend)
         await pool.start()

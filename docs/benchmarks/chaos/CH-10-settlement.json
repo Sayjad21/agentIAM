@@ -2,13 +2,13 @@
   "scenario": "CH-10-settlement",
   "title": "Rolling restart under load \u2014 where the spent budget goes",
   "expected": "a RELEASE returns only the unspent remainder of the lease",
-  "run_id": "1f80b32d-d600-4182-8cfa-ec085d179090",
-  "started_at": "2026-10-18T11:40:21.248293+00:00",
-  "duration_s": 1.976,
+  "run_id": "e3a5542b-41b6-4909-91a1-568b3a45b98d",
+  "started_at": "2026-12-05T10:04:59.750433+00:00",
+  "duration_s": 3.132,
   "invariant": {
     "interval_s": 0.25,
-    "samples": 9,
-    "held": 9,
+    "samples": 13,
+    "held": 13,
     "violated": 0,
     "unavailable": 0,
     "violations": [],
@@ -20,15 +20,15 @@
       "event": "scenario started"
     },
     {
-      "t_s": 1.925,
+      "t_s": 3.024,
       "event": "stopping pep-roll-0 gracefully (settle, then RELEASE)"
     },
     {
-      "t_s": 1.974,
+      "t_s": 3.129,
       "event": "scenario ended"
     },
     {
-      "t_s": 1.974,
+      "t_s": 3.129,
       "event": "final sweep"
     }
   ],

@@ -1,0 +1,111 @@
+# The opponents, each from its project's own image, and the bank they all pay through.
+# `scripts/run_versus.py` brings up one profile at a time and tears it down. ADR-099.
+#
+#   agw-local   agentgateway (Linux Foundation), local rate limit, three replicas
+#   agw-global  agentgateway, global rate limit (Envoy rate limit service + Redis), three replicas
+#   litellm     LiteLLM proxy, a virtual key with max_budget, three replicas, Postgres + Redis
+#   agentiam    a Postgres on a fixed port for AgentIAM's ledger, so it can be stopped and
+#               started like the others' stores (the PEPs run in the driver's process)
+name: agentiam-versus
+
+x-agw: &agw
+  image: cr.agentgateway.dev/agentgateway:v1.8.1
+  depends_on: [bank]
+
+x-litellm: &litellm
+  image: ghcr.io/berriai/litellm:main-stable
+  command: ["--config", "/app/config.yaml", "--port", "4000", "--num_workers", "1"]
+  volumes: ["${LITELLM_CONFIG:-./litellm.yaml}:/app/config.yaml:ro"]
+  environment:
+    DATABASE_URL: postgresql://litellm:litellm@litellm-pg:5432/litellm
+    LITELLM_MASTER_KEY: sk-versus-master
+    REDIS_HOST: litellm-redis
+    REDIS_PORT: "6379"
+  depends_on: [bank, litellm-pg, litellm-redis]
+
+services:
+  bank:
+    image: python:3.12-alpine
+    command: ["python", "/bank.py"]
+    volumes: ["./bank.py:/bank.py:ro"]
+    ports: ["18000:8000"]
+
+  # --- agentgateway, local rate limit ------------------------------------------------------
+  agw-local-1: &agwlocal
+    <<: *agw
+    profiles: [agw-local]
+    command: ["-f", "/config.yaml"]
+    volumes: ["./agentgateway-local.yaml:/config.yaml:ro"]
+    ports: ["13001:3000"]
+  agw-local-2:
+    <<: *agwlocal
+    ports: ["13002:3000"]
+  agw-local-3:
+    <<: *agwlocal
+    ports: ["13003:3000"]
+
+  # --- agentgateway, global rate limit -----------------------------------------------------
+  rl-redis:
+    image: redis:7-alpine
+    profiles: [agw-global]
+  ratelimit:
+    image: envoyproxy/ratelimit:master
+    profiles: [agw-global]
+    command: ["/bin/ratelimit"]
+    depends_on: [rl-redis]
+    environment:
+      USE_STATSD: "false"
+      LOG_LEVEL: warn
+      REDIS_SOCKET_TYPE: tcp
+      REDIS_URL: rl-redis:6379
+      RUNTIME_ROOT: /data
+      RUNTIME_SUBDIRECTORY: ratelimit
+      RUNTIME_WATCH_ROOT: "false"
+    volumes: ["./ratelimit:/data/ratelimit/config:ro"]
+  agw-global-1: &agwglobal
+    <<: *agw
+    profiles: [agw-global]
+    command: ["-f", "/config.yaml"]
+    volumes: ["./agentgateway-global.yaml:/config.yaml:ro"]
+    depends_on: [bank, ratelimit]
+    ports: ["13011:3000"]
+  agw-global-2:
+    <<: *agwglobal
+    ports: ["13012:3000"]
+  agw-global-3:
+    <<: *agwglobal
+    ports: ["13013:3000"]
+
+  # --- LiteLLM -----------------------------------------------------------------------------
+  litellm-pg:
+    image: postgres:16-alpine
+    profiles: [litellm]
+    environment:
+      POSTGRES_USER: litellm
+      POSTGRES_PASSWORD: litellm
+      POSTGRES_DB: litellm
+  litellm-redis:
+    image: redis:7-alpine
+    profiles: [litellm]
+  litellm-1:
+    <<: *litellm
+    profiles: [litellm]
+    ports: ["14001:4000"]
+  litellm-2:
+    <<: *litellm
+    profiles: [litellm]
+    ports: ["14002:4000"]
+  litellm-3:
+    <<: *litellm
+    profiles: [litellm]
+    ports: ["14003:4000"]
+
+  # --- AgentIAM's ledger -------------------------------------------------------------------
+  agentiam-pg:
+    image: postgres:16-alpine
+    profiles: [agentiam]
+    environment:
+      POSTGRES_USER: agentiam
+      POSTGRES_PASSWORD: agentiam
+      POSTGRES_DB: agentiam
+    ports: ["15432:5432"]

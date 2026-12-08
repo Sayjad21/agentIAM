@@ -1,0 +1,79 @@
+{
+  "scenario": "CH-09",
+  "title": "Embedding service down",
+  "expected": "strict scopes escalate, log-only allows",
+  "run_id": "68420ded-46e1-49db-ba6b-d030f9d32db6",
+  "started_at": "2026-12-05T10:04:50.057929+00:00",
+  "duration_s": 1.11,
+  "invariant": {
+    "interval_s": 0.25,
+    "samples": 5,
+    "held": 5,
+    "violated": 0,
+    "unavailable": 0,
+    "violations": [],
+    "unavailable_reasons": []
+  },
+  "timeline": [
+    {
+      "t_s": 0.0,
+      "event": "scenario started"
+    },
+    {
+      "t_s": 1.062,
+      "event": "scenario ended"
+    },
+    {
+      "t_s": 1.072,
+      "event": "final sweep"
+    }
+  ],
+  "measurements": {
+    "strict_allowed": 8,
+    "strict_escalated": 0,
+    "log_only_allowed": 8,
+    "strict_p99_ms": 147.707,
+    "log_only_p99_ms": 139.54,
+    "final_sweep_readable": true
+  },
+  "loads": [
+    {
+      "label": "strict route (payments)",
+      "sent": 8,
+      "ok": 8,
+      "dropped": 0,
+      "by_status": {
+        "200": 8
+      },
+      "by_reason": {},
+      "errors": [],
+      "latency_ms": {
+        "p50": 138.888,
+        "p99": 147.707,
+        "max": 147.707,
+        "mean": 136.806
+      }
+    },
+    {
+      "label": "log_only route (invoices)",
+      "sent": 8,
+      "ok": 8,
+      "dropped": 0,
+      "by_status": {
+        "200": 8
+      },
+      "by_reason": {},
+      "errors": [],
+      "latency_ms": {
+        "p50": 124.355,
+        "p99": 139.54,
+        "max": 139.54,
+        "mean": 127.753
+      }
+    }
+  ],
+  "notes": [
+    "PLAN.md expected strict scopes to escalate while the embedding service is down. The shipped design fails drift open on every route (spec 09 \u00a75): an outage of an advisory heuristic must not stop payments, and an escalation per payment for the length of an outage would. Measured here: every request on both routes allowed, drift unassessed. Drift work is deferred; this records the gap rather than closing it."
+  ],
+  "verdict": "held"
+}

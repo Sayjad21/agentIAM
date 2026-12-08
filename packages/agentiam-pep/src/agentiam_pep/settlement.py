@@ -223,6 +223,14 @@ class SettlementQueue:
         """How many settlements have not reached the ledger yet."""
         return len(self._pending)
 
+    def owes(self, lease_id: uuid.UUID) -> bool:
+        """Whether a settlement against `lease_id` is still queued.
+
+        What `LeasePool` asks before it releases a lease (CH-6): releasing one that is still
+        owed returns spent money to the pool and the settlements are then refused (spec 04 §11).
+        """
+        return any(item.lease_id == lease_id for item in self._pending)
+
     def enqueue(self, outcome: CommitOutcome, *, now: datetime | None = None) -> None:
         """Queue one settled reservation. Synchronous, and never raises.
 

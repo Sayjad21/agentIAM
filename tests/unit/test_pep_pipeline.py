@@ -19,7 +19,7 @@ import contextlib
 import uuid
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, ClassVar
 
 import httpx
 import pytest
@@ -43,6 +43,7 @@ from agentiam_core.models import (
     ToolDeny,
 )
 from agentiam_core.tokens import RootKeySet, VerifiedToken, generate_keypair, mint_root, verify
+from agentiam_core.voucher import VOUCHER_HEADER
 from agentiam_pep.app import create_app
 from agentiam_pep.config import PepSettings
 from agentiam_pep.drift import AssessingDriftOracle, FeatureExtractor
@@ -121,13 +122,18 @@ class CollectingSink:
 
 
 class FakeLedger:
-    def __init__(self, granted: Decimal = Decimal(1000)) -> None:
-        """Grant a fixed amount on every acquire."""
+    def __init__(self, granted: Decimal = Decimal(1000), *, vouchers: bool = False) -> None:
+        """Grant a fixed amount on every acquire, with a voucher if the budget is witnessed."""
         self.granted = granted
+        self.vouchers = vouchers
 
     async def acquire(self, **kw: object) -> LeaseGrant:
+        lease_id = uuid.uuid4()
         return LeaseGrant(
-            id=uuid.uuid4(), granted=self.granted, expires_at=NOW + timedelta(seconds=60)
+            id=lease_id,
+            granted=self.granted,
+            expires_at=NOW + timedelta(seconds=60),
+            voucher=lease_id.hex * 2 if self.vouchers else None,
         )
 
     async def release(self, **kw: object) -> None:
@@ -270,10 +276,11 @@ async def a_pipeline(
     settlement: SettlementQueue | None = None,
     routes: dict[str, object] = ROUTES,
     taint: TaintTracker | None = None,
+    vouchers: bool = False,
 ) -> tuple[Pipeline, CollectingSink, LeasePool]:
     sink = CollectingSink()
     pool = LeasePool(
-        FakeLedger(granted),
+        FakeLedger(granted, vouchers=vouchers),
         PoolSettings(pep_id="pep-1", lease_size=granted),
         mandate_id=mandate_id,
         now=lambda: NOW,
@@ -1007,6 +1014,86 @@ class TestThroughTheGateway:
                 json={"amount": "10.0000", "recipient": {"account_id": "acct_1"}},
             )
         assert response.status_code == 200
+
+
+class TestTheVoucherGoesWithTheSpend:
+    """Spec 14 §4: a call that reserved spend carries its lease's voucher to the upstream."""
+
+    _PAYMENT: ClassVar[dict[str, object]] = {
+        "amount": "10.0000",
+        "recipient": {"account_id": "acct_1"},
+    }
+
+    @staticmethod
+    async def _app(pipeline: Pipeline, seen: list[dict[str, str]]) -> httpx.AsyncClient:
+        from starlette.applications import Starlette
+        from starlette.requests import Request
+        from starlette.responses import JSONResponse as StarletteJSON
+        from starlette.routing import Route
+
+        async def upstream(request: Request) -> StarletteJSON:
+            seen.append(dict(request.headers))
+            return StarletteJSON({"ok": True})
+
+        tools = httpx.AsyncClient(
+            transport=httpx.ASGITransport(
+                app=Starlette(routes=[Route("/{path:path}", upstream, methods=["GET", "POST"])])
+            ),
+            base_url="http://tools",
+        )
+        app = create_app(
+            settings=PepSettings(upstream_base_url="http://tools"),
+            upstream_client=tools,
+            pipeline=pipeline,
+        )
+        return httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://pep")
+
+    async def test_a_payment_carries_the_voucher_of_the_lease_that_funded_it(self) -> None:
+        pipeline, _, pool = await a_pipeline(vouchers=True)
+        seen: list[dict[str, str]] = []
+        async with await self._app(pipeline, seen) as client:
+            response = await client.post(
+                "/proxy/payments", headers=dict(bearer(a_mandate())), json=self._PAYMENT
+            )
+        assert response.status_code == 200
+        voucher = seen[0][VOUCHER_HEADER]
+        # The fake ledger's voucher spells its lease id twice; the pool must hold that lease.
+        assert pool.voucher_for(uuid.UUID(hex=voucher[:32])) == voucher
+
+    async def test_a_read_carries_none(self) -> None:
+        pipeline, _, _ = await a_pipeline(vouchers=True)
+        seen: list[dict[str, str]] = []
+        async with await self._app(pipeline, seen) as client:
+            await client.get("/proxy/invoices/inv_001", headers=dict(bearer(a_mandate())))
+        assert VOUCHER_HEADER not in seen[0]
+
+    async def test_a_budget_that_is_not_witnessed_sends_none(self) -> None:
+        pipeline, _, _ = await a_pipeline()
+        seen: list[dict[str, str]] = []
+        async with await self._app(pipeline, seen) as client:
+            await client.post(
+                "/proxy/payments", headers=dict(bearer(a_mandate())), json=self._PAYMENT
+            )
+        assert VOUCHER_HEADER not in seen[0]
+
+    async def test_an_agents_own_voucher_never_reaches_the_upstream(self) -> None:
+        pipeline, _, _ = await a_pipeline(vouchers=True)
+        seen: list[dict[str, str]] = []
+        forged = "f" * 64
+        headers = {**dict(bearer(a_mandate())), VOUCHER_HEADER: forged}
+        async with await self._app(pipeline, seen) as client:
+            await client.get("/proxy/invoices/inv_001", headers=headers)
+            await client.post("/proxy/payments", headers=headers, json=self._PAYMENT)
+        assert VOUCHER_HEADER not in seen[0]
+        assert seen[1][VOUCHER_HEADER] != forged
+
+    async def test_the_pipeline_finds_none_for_a_call_that_reserved_nothing(self) -> None:
+        pipeline, _, _ = await a_pipeline(vouchers=True)
+        result = await pipeline.authorize(
+            method="GET", path="/invoices/inv_001", headers=bearer(a_mandate())
+        )
+        assert isinstance(result, Authorized)
+        assert pipeline.voucher_for(result) is None
 
 
 class TestCheckThenReserveRace:

@@ -1,0 +1,87 @@
+{
+  "scenario": "CH-06",
+  "title": "Packet loss 10%",
+  "expected": "retries with backoff; no double-spend",
+  "run_id": "6b39b34a-5e17-4e85-9def-5df38a791239",
+  "started_at": "2026-12-05T10:03:24.486354+00:00",
+  "duration_s": 11.534,
+  "invariant": {
+    "interval_s": 0.25,
+    "samples": 46,
+    "held": 46,
+    "violated": 0,
+    "unavailable": 0,
+    "violations": [],
+    "unavailable_reasons": []
+  },
+  "timeline": [
+    {
+      "t_s": 0.0,
+      "event": "scenario started"
+    },
+    {
+      "t_s": 0.0,
+      "event": "10% of ledger responses dropped"
+    },
+    {
+      "t_s": 9.905,
+      "event": "loss off"
+    },
+    {
+      "t_s": 11.523,
+      "event": "scenario ended"
+    },
+    {
+      "t_s": 11.532,
+      "event": "final sweep"
+    }
+  ],
+  "measurements": {
+    "reconciliation_anomalies": 0,
+    "anomaly_amount": "0",
+    "settlements_applied": 241,
+    "settlements_declined": 0,
+    "settlements_dropped": 0,
+    "released_with_open_reservations": 0,
+    "owed_at_release": 3,
+    "leases_kept_owing": 0,
+    "paid_but_not_in_the_books": "0.0000",
+    "responses_dropped": 57,
+    "settlement_attempts_failed": 16,
+    "audit_batches_failed": 39,
+    "served": 241,
+    "refused": 59,
+    "paid": "2410.0000",
+    "committed": "2410.0000",
+    "audit_records": 300,
+    "audit_records_distinct": 300,
+    "audit_chain_ok": true,
+    "final_sweep_readable": true
+  },
+  "loads": [
+    {
+      "label": "lossy ledger",
+      "sent": 300,
+      "ok": 241,
+      "dropped": 0,
+      "by_status": {
+        "200": 241,
+        "429": 59
+      },
+      "by_reason": {
+        "LEASE_UNAVAILABLE": 59
+      },
+      "errors": [],
+      "latency_ms": {
+        "p50": 4.455,
+        "p99": 10.3,
+        "max": 25.997,
+        "mean": 4.682
+      }
+    }
+  ],
+  "notes": [
+    "TCP shows a client packet loss as stalls and resets, not missing bytes. The fault proxy's LOSSY mode resets the connection in place of one response in ten (seeded), after the request reached Postgres: the commit or grant applied, the acknowledgement lost. A TCP proxy, not netem (ADR-049)."
+  ],
+  "verdict": "held"
+}

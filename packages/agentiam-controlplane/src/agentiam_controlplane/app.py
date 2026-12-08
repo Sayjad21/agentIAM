@@ -286,8 +286,11 @@ def _reaper_lifespan(
             # stack may still be applying.
             await asyncio.sleep(interval_s)
             try:
+                # On the ledger's own clock, the one a PEP login's lease is stamped on
+                # (spec 04 §9.4). This process's clock would be a third, and a control plane
+                # running ahead of the database reclaimed leases early.
                 async with session_factory() as session:
-                    reclaimed = await reap(session, now=now())
+                    reclaimed = await reap(session)
             except Exception:
                 logger.exception("lease reaper sweep failed; retrying in %.1fs", interval_s)
                 continue

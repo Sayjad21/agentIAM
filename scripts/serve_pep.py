@@ -358,6 +358,7 @@ def build_app(
         mandate_id=mandate_id,
         now=lambda: datetime.now(UTC),
         before_release=settlement.drain,
+        owes=settlement.owes,
     )
     emitter = DecisionEmitter(
         DroppingSink() if drop_audit else LedgerAuditSink(factory),

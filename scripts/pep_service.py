@@ -109,6 +109,10 @@ DEFAULT_LOW_WATER: Final = Decimal("0.25")
 #: privileged thing the shipped corpus recognises, deliberately: an agent the organization
 #: has said nothing about must not land on the side of a `role == "senior"` guard that grants.
 DEFAULT_ROLE: Final = "agent"
+#: ADR-095: how long one ledger statement may wait for its answer. The same value as
+#: `agentiam_controlplane.db.base.DEFAULT_LEDGER_COMMAND_TIMEOUT_S`, which a unit test pins;
+#: repeated here because this module imports nothing but the standard library at load.
+DEFAULT_LEDGER_TIMEOUT_S: Final = 5.0
 
 
 class ServiceConfigError(RuntimeError):
@@ -236,6 +240,10 @@ class ServiceSettings:
     #: `PipelineSettings`' own default (15 minutes) — right for a real approver on call, too
     #: short for a demo queue opened well before anyone looks at it.
     escalation_ttl_s: float | None = None
+    #: Every statement on the ledger connection fails after this long rather than waiting
+    #: for an answer that may never come (ADR-095, found by CH-6). A dead connection then
+    #: costs one failed call, not a PEP that denies until TCP keepalive notices.
+    ledger_timeout_s: float = DEFAULT_LEDGER_TIMEOUT_S
     #: What `principal.role` a Cedar policy sees. Configuration, deliberately, and *not* the
     #: `role` fact in the token's attenuation block — that one is written by the delegating
     #: parent, and spec 01 §6.1 assigns it to the console and the audit trail. A Cedar bundle
@@ -338,6 +346,8 @@ class ServiceSettings:
             or 30.0,
             policy_max_staleness_s=_optional_positive_float(f"{ENV_PREFIX}POLICY_MAX_STALENESS_S")
             or 300.0,
+            ledger_timeout_s=_optional_positive_float(f"{ENV_PREFIX}LEDGER_TIMEOUT_S")
+            or DEFAULT_LEDGER_TIMEOUT_S,
             # Every other setting here reads an override and this one did not, so the
             # 5,000 default was the hard ceiling on any single payment a deployed PEP
             # could authorize — a request larger than the lease is refused with
@@ -612,7 +622,17 @@ class SessionLedger:
             ) from exc
         if lease is None or lease.granted <= 0:
             return None
-        return LeaseGrant(id=lease.id, granted=lease.granted, expires_at=lease.expires_at)
+        # Counted from `now`, when this PEP asked, on its own clock (spec 04 §9.4): the ledger
+        # stamped the lease on its clock, and the two need not agree.
+        return LeaseGrant.on_local_clock(
+            id=lease.id,
+            granted=lease.granted,
+            granted_at=lease.granted_at,
+            expires_at=lease.expires_at,
+            sent_at=now,
+            # Spec 14 §4: a witnessed budget's voucher, sent with the calls this lease funds.
+            voucher=lease.voucher,
+        )
 
     async def release(self, *, lease_id: uuid.UUID) -> None:
         """Return a lease's outstanding budget to the pool."""
@@ -668,7 +688,7 @@ def build_service(settings: ServiceSettings) -> Service:
     from redis.asyncio import Redis
 
     from agentiam_controlplane.db.audit_sink import LedgerAuditSink
-    from agentiam_controlplane.db.base import make_engine, make_session_factory
+    from agentiam_controlplane.db.base import make_ledger_engine, make_session_factory
     from agentiam_controlplane.db.custody import register_key
     from agentiam_controlplane.db.escalation_sink import LedgerEscalationSink
     from agentiam_controlplane.db.settlement_sink import LedgerSettlementSink
@@ -689,7 +709,7 @@ def build_service(settings: ServiceSettings) -> Service:
     from agentiam_pep.settlement import SettlementQueue, SettlementSettings
     from agentiam_pep.taint import TaintTracker
 
-    engine = make_engine(settings.database_url)
+    engine = make_ledger_engine(settings.database_url, command_timeout_s=settings.ledger_timeout_s)
     factory = make_session_factory(engine)
     policy = load_policy_cache(settings, now=lambda: datetime.now(UTC))
     role_assignments = load_role_assignments(settings)
@@ -715,6 +735,7 @@ def build_service(settings: ServiceSettings) -> Service:
         ),
         now=lambda: datetime.now(UTC),
         before_release=settlement.drain,
+        owes=settlement.owes,
     )
     # BC-06, spec 12 §2: this process's record key. Generated here, held only in memory, and
     # registered under this PEP's database login in the lifespan, before the first record.
