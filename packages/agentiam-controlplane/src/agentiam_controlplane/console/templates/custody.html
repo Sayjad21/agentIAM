@@ -3,110 +3,96 @@
 {% block title %}Custody{% endblock %}
 {% block page_title %}Signed custody{% endblock %}
 {% block page_sub %}Who authorized a payment, proved with signatures: every hop from the person to the checkpoint, each edge checked by the same verifier an auditor runs offline (spec 12).{% endblock %}
+{% block page_actions %}{% if decision_id is not none %}<a class="btn" href="/custody"><svg class="icon flip" aria-hidden="true"><use href="/static/icons.svg#i-chevron-right"/></svg>All payments</a>{% endif %}{% endblock %}
 
 {% block head_extra %}
 <script src="/static/vendor/d3-7.min.js"></script>
-<style>
-  .custody-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1rem; }
-  .custody-verdict { display: flex; gap: 1rem; align-items: center; flex-wrap: wrap; padding: .9rem 1.1rem; border: 1px solid var(--hairline-strong); border-radius: 8px; background: var(--surface); margin-bottom: 1rem; }
-  .custody-verdict.ok { border-color: var(--allow-line); background: var(--allow-soft); }
-  .custody-verdict.bad { border-color: var(--deny-line); background: var(--deny-soft); }
-  .custody-verdict .big { font-size: 1.05rem; font-weight: 600; color: var(--text); }
-  .custody-verdict .mono { font-size: .8rem; color: var(--text-3); }
-  .custody-verdict .spacer { flex: 1; }
-  .custody-canvas { border: 1px solid var(--hairline); border-radius: 8px; background: var(--surface); overflow: auto; }
-  .custody-canvas svg { display: block; width: 100%; height: auto; margin: 0 auto; }
-  .custody-legend { display: flex; gap: 1.1rem; flex-wrap: wrap; font-size: .78rem; color: var(--text-3); padding: .6rem .9rem; border-top: 1px solid var(--hairline); }
-  .custody-legend i { display: inline-block; width: 18px; height: 0; border-top: 2px solid; vertical-align: middle; margin-right: .35rem; }
-  .node rect { fill: var(--surface); stroke: var(--hairline-strong); stroke-width: 1.2; }
-  .node.subject rect { stroke: var(--brand); stroke-width: 2.4; }
-  .node.bad rect { stroke: var(--deny); stroke-width: 2; fill: var(--deny-soft); }
-  .node text.kind { font-size: 9.5px; letter-spacing: .06em; text-transform: uppercase; fill: var(--text-3); }
-  .node text.name { font-size: 12.5px; font-weight: 600; fill: var(--text); }
-  .node text.flag { font-size: 14px; font-weight: 700; fill: var(--deny); }
-  .node text.caption { font-size: 10px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; fill: var(--brand); }
-  .node:hover rect, .node.selected rect { stroke: var(--brand); }
-  .node { cursor: pointer; }
-  .edge { fill: none; stroke: var(--text-4); stroke-width: 1.5; }
-  .edge.bad { stroke: var(--deny); stroke-width: 2.4; }
-  .edge.dashed { stroke-dasharray: 5 4; }
-  .edge-label { font-size: 10.5px; font-weight: 600; fill: var(--deny-text); paint-order: stroke; stroke: var(--surface); stroke-width: 5px; stroke-linejoin: round; }
-  .edge-label.ok { fill: var(--text-3); font-weight: 500; }
-  .checks { border: 1px solid var(--hairline); border-radius: 8px; background: var(--surface); }
-  .checks-head { display: flex; gap: .8rem; align-items: baseline; padding: .7rem .9rem; border-bottom: 1px solid var(--hairline); }
-  .checks-head h3 { font-size: .78rem; letter-spacing: .06em; text-transform: uppercase; color: var(--text-3); margin: 0; }
-  .checks-head .scope { font-size: .82rem; color: var(--text-2); }
-  .checks-head button { margin-left: auto; font-size: .78rem; }
-  .checks-head button[hidden] { display: none; }
-  .checks-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(360px, 1fr)); }
-  .check { padding: .55rem .9rem; border-bottom: 1px solid var(--line-soft); font-size: .82rem; }
-  .check[hidden] { display: none; }
-  .check .mark { display: inline-block; width: 1.1rem; font-weight: 700; }
-  .check.ok .mark { color: var(--allow); }
-  .check.bad { background: var(--deny-soft); }
-  .check.bad .mark { color: var(--deny); }
-  .check .subj { font-weight: 600; color: var(--text); }
-  .check .detail { color: var(--text-2); margin-top: .15rem; }
-  .picker table { width: 100%; }
-  .cli { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: .78rem; background: var(--surface-subtle); padding: .45rem .6rem; border-radius: 6px; color: var(--text-2); }
-</style>
+
 {% endblock %}
 
 {% block content %}
+<div class="custody">
 {% if not has_database %}
-<div class="empty-state">No database is configured, so there is no chain to show.</div>
+<div class="card empty"><svg class="icon xl" aria-hidden="true"><use href="/static/icons.svg#i-certificate"/></svg><span>No database is configured, so there is no chain to show.</span></div>
 {% elif not has_audit_key %}
-<div class="empty-state">No audit signing key is configured (<code>AGENTIAM_CONTROLPLANE_AUDIT_SIGNING_KEY_PATH</code>), so nothing is sealed or attested. Run <code>python scripts/bootstrap_demo_secrets.py</code> and restart the control plane.</div>
+<div class="card empty"><svg class="icon xl" aria-hidden="true"><use href="/static/icons.svg#i-key"/></svg><span>No audit signing key is configured (<code>AGENTIAM_CONTROLPLANE_AUDIT_SIGNING_KEY_PATH</code>), so nothing is sealed or attested. Run <code>python scripts/bootstrap_demo_secrets.py</code> and restart the control plane.</span></div>
 {% elif decision_id is none %}
-<section class="card picker">
-    <h2 style="margin-top:0">Pick a payment</h2>
-    <p class="muted">The newest payment decisions in the chain. Open one to see its custody, verified.</p>
-    <table class="table" id="payments"><thead><tr><th>Seq</th><th>Agent</th><th>Outcome</th><th>Signed</th><th>When</th><th></th></tr></thead><tbody></tbody></table>
+<section class="card grid-card picker">
+    <div class="card-title">
+        <h2>Pick a payment</h2>
+        <span class="dim">The newest payment decisions in the chain. Open one to see its custody, verified.</span>
+    </div>
+    <div class="table-wrap">
+        <table class="grid" id="payments">
+            <thead><tr><th>When</th><th>Outcome</th><th>Agent</th><th>Reason</th><th>Signed</th><th class="num">Seq</th><th></th></tr></thead>
+            <tbody><tr><td colspan="7"><div class="skeleton-row"></div></td></tr></tbody>
+        </table>
+    </div>
 </section>
 <script>
 (async () => {
   const body = document.querySelector("#payments tbody");
   const response = await fetch("/v1/custody/payments");
-  if (!response.ok) { body.innerHTML = ""; const tr = body.insertRow(); tr.insertCell().textContent = "Could not load payments: " + response.status; return; }
-  for (const p of await response.json()) {
+  body.textContent = "";
+  const note = (text) => { const td = body.insertRow().insertCell(); td.colSpan = 7; td.className = "dim"; td.textContent = text; };
+  if (!response.ok) { note("Could not load payments: " + response.status); return; }
+  const payments = await response.json();
+  if (!payments.length) { note("No payment decisions yet. Run a task that pays someone, then come back."); return; }
+  for (const p of payments) {
     const tr = body.insertRow();
-    tr.insertCell().textContent = "#" + p.seq;
-    tr.insertCell().textContent = p.agent_id;
-    tr.insertCell().textContent = String(p.outcome).toUpperCase() + (p.reason_code && p.reason_code !== "OK" ? " · " + p.reason_code : "");
-    tr.insertCell().textContent = p.signed ? "yes" : "no (before BC-06)";
-    tr.insertCell().textContent = p.timestamp;
-    const a = document.createElement("a"); a.href = "/custody/" + p.decision_id; a.textContent = "Custody →";
-    tr.insertCell().appendChild(a);
+    tr.className = "hit" + (p.outcome === "deny" ? " row-deny" : "");
+    tr.tabIndex = 0;
+    const open = () => { location.href = "/custody/" + p.decision_id; };
+    tr.addEventListener("click", open);
+    tr.addEventListener("keydown", (e) => { if (e.key === "Enter") open(); });
+    const when = new Date(p.timestamp);
+    const t = tr.insertCell(); t.className = "time"; t.title = p.timestamp;
+    t.textContent = isNaN(when) ? p.timestamp : when.toLocaleDateString([], { month: "short", day: "numeric" }) + " "
+      + when.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false });
+    tr.insertCell().appendChild(AgentIAM.pill(p.outcome));
+    const a = tr.insertCell(); a.className = "agent"; a.textContent = p.agent_id;
+    const r = tr.insertCell(); r.className = "mono dim-cell"; r.textContent = p.reason_code && p.reason_code !== "OK" ? p.reason_code : "–";
+    const signed = document.createElement("span");
+    signed.className = "badge " + (p.signed ? "brand" : "neutral");
+    signed.textContent = p.signed ? "Signed" : "Before BC-06";
+    tr.insertCell().appendChild(signed);
+    const seq = tr.insertCell(); seq.className = "num dim-cell"; seq.textContent = "#" + p.seq;
+    const go = tr.insertCell(); go.className = "num";
+    const link = document.createElement("a"); link.href = "/custody/" + p.decision_id; link.className = "btn subtle sm"; link.textContent = "Open custody";
+    go.appendChild(link);
   }
 })();
 </script>
 {% else %}
-<div class="custody-verdict" id="verdict"><span class="big">Verifying…</span></div>
+<div class="invariant custody-verdict" id="verdict"><span class="lamp"></span><span class="verdict">Verifying…</span></div>
 <div class="custody-grid">
-    <div class="custody-canvas" id="canvas">
-        <svg id="graph" role="img" aria-label="Custody graph"></svg>
+    <div class="card custody-canvas" id="canvas">
+        <div class="custody-scroll"><svg id="graph" role="img" aria-label="Custody graph"></svg></div>
         <div class="custody-legend">
-            <span><i style="border-color: var(--text-4)"></i>verified</span>
-            <span><i style="border-color: var(--deny)"></i>a check failed</span>
-            <span><i style="border-color: var(--text-4); border-top-style: dashed"></i>escalated to a person</span>
-            <span>Hover a line for what it proves; click a node to list the checks about it.</span>
+            <span><i class="ok"></i>Verified</span>
+            <span><i class="bad"></i>A check failed</span>
+            <span><i class="dashed"></i>Escalated to a person</span>
+            <span class="dim">Hover a line for what it proves; select a box to list the checks about it.</span>
         </div>
     </div>
-    <section class="checks">
-        <div class="checks-head"><h3>Checks</h3><span class="scope" id="checks-scope"></span><button type="button" class="button" id="checks-all" hidden>Show all</button></div>
+    <section class="card checks">
+        <div class="checks-head"><h3>Checks</h3><span class="scope" id="checks-scope"></span><button type="button" class="btn subtle sm" id="checks-all" hidden>Show all</button></div>
         <div class="checks-list" id="checks"></div>
     </section>
+    <section class="card verify-offline">
+        <h3>Verify it yourself, with no database</h3>
+        <p class="dim">Download the bundle and run the command below against the deployment's published <code>audit_public_key.hex</code>, not a key fetched from this server. <code>make demo-custody</code> copies the demo's key to <code>custody-demo/</code>.</p>
+        <div class="cli-row"><pre class="cli" id="cli"></pre><button type="button" class="btn subtle icon-only" id="copy-cli" title="Copy the command" aria-label="Copy the command"><svg class="icon" aria-hidden="true"><use href="/static/icons.svg#i-copy"/></svg></button></div>
+    </section>
 </div>
-<p class="muted" style="margin-top:1rem">Verify it yourself, with no database: download the bundle and run the command below against the deployment's published <code>audit_public_key.hex</code>, not a key fetched from this server. <code>make demo-custody</code> copies the demo's key to <code>custody-demo/</code>.</p>
-<div class="cli" id="cli"></div>
 <script>
 (async () => {
   const decisionId = {{ decision_id | tojson }};
   const verdict = document.getElementById("verdict");
   const response = await fetch(`/v1/custody/${decisionId}/graph`);
   if (!response.ok) {
-    verdict.className = "custody-verdict bad";
-    verdict.textContent = `Could not export this custody: ${response.status} ${(await response.json()).detail || ""}`;
+    verdict.className = "invariant custody-verdict bad";
+    verdict.querySelector(".verdict").textContent = `Could not export this custody: ${response.status} ${(await response.json()).detail || ""}`;
     return;
   }
   const graph = await response.json();
@@ -114,27 +100,29 @@
 
   // Verdict banner.
   verdict.replaceChildren();
-  verdict.className = "custody-verdict " + (graph.ok ? "ok" : "bad");
-  const big = document.createElement("span"); big.className = "big";
+  verdict.className = "invariant custody-verdict " + (graph.ok ? "ok" : "bad");
+  const lamp = document.createElement("span"); lamp.className = "lamp";
+  const big = document.createElement("span"); big.className = "verdict";
   big.textContent = graph.ok
-    ? `Verified — ${graph.checks.length} of ${graph.checks.length} checks pass`
-    : `${failed.length} of ${graph.checks.length} checks FAIL`;
-  const key = document.createElement("span"); key.className = "mono";
-  key.textContent = `trust anchor: audit key ${graph.audit_key_id}`;
-  const spacer = document.createElement("span"); spacer.className = "spacer";
-  const download = document.createElement("a"); download.className = "button";
-  download.href = `/v1/custody/${decisionId}?download=1`; download.textContent = "Download bundle";
-  verdict.append(big, key, spacer, download);
+    ? `Verified: ${graph.checks.length} of ${graph.checks.length} checks pass`
+    : `${failed.length} of ${graph.checks.length} checks fail`;
+  const key = document.createElement("span"); key.className = "meta";
+  key.textContent = `Trust anchor: audit key ${graph.audit_key_id}`;
+  const download = document.createElement("a"); download.className = "btn primary sm";
+  download.href = `/v1/custody/${decisionId}?download=1`;
+  download.append(AgentIAM.icon("arrow-download", "sm"), "Download bundle");
+  verdict.append(lamp, big, key, download);
   document.getElementById("cli").textContent =
     `python scripts/verify_custody.py custody-${decisionId.slice(0, 8)}.json --key custody-demo/audit_public_key.hex`;
+  document.getElementById("copy-cli").addEventListener("click", (e) => AgentIAM.copy(document.getElementById("cli").textContent, e.currentTarget));
 
   // Checks list.
   const list = document.getElementById("checks");
   const rows = [];
   for (const c of [...failed, ...graph.checks.filter((c) => c.ok)]) {
     const div = document.createElement("div");
-    div.className = "check " + (c.ok ? "ok" : "bad");
-    const mark = document.createElement("span"); mark.className = "mark"; mark.textContent = c.ok ? "✓" : "✗";
+    div.className = "cv-check " + (c.ok ? "ok" : "bad");
+    const mark = AgentIAM.icon(c.ok ? "checkmark-circle-f" : "dismiss-circle-f", "sm mark");
     const subj = document.createElement("span"); subj.className = "subj"; subj.textContent = `${c.kind} · ${c.subject}`;
     const detail = document.createElement("div"); detail.className = "detail"; detail.textContent = c.detail;
     div.append(mark, subj, detail);
@@ -160,7 +148,7 @@
       default: return lastColumn;
     }
   };
-  const W = 160, H = 46, colGap = 44, rowGap = 22, pad = 18, laneGap = 16;
+  const W = 168, H = 48, colGap = 48, rowGap = 22, pad = 18, laneGap = 16;
   const laned = new Set(["escalated-to", "approved"]);
 
   const children = new Map(), parented = new Set();
@@ -256,7 +244,7 @@
       path = t.x >= s.x ? bend(s, t) : bend(t, s);
     }
     edgeLayer.append("path")
-      .attr("class", "edge" + (e.ok ? "" : " bad") + (e.kind === "escalated-to" ? " dashed" : ""))
+      .attr("class", "cedge" + (e.ok ? "" : " bad") + (e.kind === "escalated-to" ? " dashed" : ""))
       .attr("d", path.d)
       .append("title").text(e.kind + (e.ok ? " — verified" : " — " + e.checks.filter((c) => !c.ok).map((c) => c.detail).join("; ")));
     // A failed edge is labelled where there is room; the node it is about carries a ✗ either
@@ -288,12 +276,13 @@
     const p = pos.get(n.id);
     const [kind, name] = lines(n);
     const g = nodeLayer.append("g")
-      .attr("class", "node" + (n.subject ? " subject" : "") + (nodeBad.has(n.id) ? " bad" : ""))
+      .attr("class", "cnode k-" + n.kind + (n.subject ? " subject" : "") + (nodeBad.has(n.id) ? " bad" : ""))
       .attr("transform", `translate(${p.x},${p.y})`)
       .attr("tabindex", 0);
-    g.append("rect").attr("width", W).attr("height", H).attr("rx", 7);
-    g.append("text").attr("class", "kind").attr("x", 10).attr("y", 16).text(kind);
-    g.append("text").attr("class", "name").attr("x", 10).attr("y", 34).text(fit(name)).append("title").text(n.label);
+    g.append("rect").attr("class", "box").attr("width", W).attr("height", H).attr("rx", 6);
+    g.append("rect").attr("class", "accent").attr("x", 4).attr("y", 9).attr("width", 3).attr("height", H - 18).attr("rx", 1.5);
+    g.append("text").attr("class", "kind").attr("x", 16).attr("y", 19).text(kind);
+    g.append("text").attr("class", "name").attr("x", 16).attr("y", 36).text(fit(name)).append("title").text(n.label);
     if (nodeBad.has(n.id)) g.append("text").attr("class", "flag").attr("x", W - 10).attr("y", 18).attr("text-anchor", "end").text("✗");
     if (n.subject) g.append("text").attr("class", "caption").attr("x", W / 2).attr("y", -6).attr("text-anchor", "middle").text("this payment");
     g.on("click", () => select(n));
@@ -310,7 +299,7 @@
   let selected = null;
   function reset() {
     selected = null;
-    nodeLayer.selectAll(".node").classed("selected", false);
+    nodeLayer.selectAll(".cnode").classed("selected", false);
     rows.forEach((r) => { r.el.hidden = false; });
     scope.textContent = failed.length ? `all ${rows.length}, the ${failed.length} failed first` : `all ${rows.length}`;
     showAll.hidden = true;
@@ -318,8 +307,8 @@
   function select(n) {
     if (selected === n.id) { reset(); return; }
     selected = n.id;
-    nodeLayer.selectAll(".node").classed("selected", false);
-    nodeLayer.selectAll(".node").filter((d, i, all) => all[i].getAttribute("transform") === `translate(${pos.get(n.id).x},${pos.get(n.id).y})`).classed("selected", true);
+    nodeLayer.selectAll(".cnode").classed("selected", false);
+    nodeLayer.selectAll(".cnode").filter((d, i, all) => all[i].getAttribute("transform") === `translate(${pos.get(n.id).x},${pos.get(n.id).y})`).classed("selected", true);
     const keep = subjectsOf(n);
     let shown = 0;
     rows.forEach((r) => { r.el.hidden = !keep.has(r.check.kind + "|" + r.check.subject); shown += r.el.hidden ? 0 : 1; });
@@ -331,4 +320,5 @@
 })();
 </script>
 {% endif %}
+</div>
 {% endblock %}

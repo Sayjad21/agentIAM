@@ -2,78 +2,77 @@
 
 {% block title %}Audit explorer{% endblock %}
 {% block page_title %}Audit explorer{% endblock %}
-{% block page_sub %}Search the chain of custody. Click a record to open it, with the full principal&rarr;caveat narrative for its task.{% endblock %}
+{% block page_sub %}Search the hash-chained record of every decision. Select a record to read it with the custody chain of its task: who authorized it, and every agent that acted under it.{% endblock %}
+{% block page_actions %}
+<button class="btn" id="verify-btn" type="button" title="Recomputes every record's hash link on the server: an edited row breaks the chain.">
+    <svg class="icon" aria-hidden="true"><use href="/static/icons.svg#i-shield-checkmark"/></svg>Verify chain</button>
+{% endblock %}
+
+{% block commandbar %}
+<form class="commandbar audit-bar" id="search-form">
+    <div class="pivot" role="tablist" aria-label="Outcome" id="outcome-tabs">
+        {% for value, label in [('', 'All'), ('allow', 'Allowed'), ('deny', 'Refused'), ('escalate', 'Escalated')] %}
+        <button type="button" role="tab" data-outcome="{{ value }}" aria-selected="{{ 'true' if not value else 'false' }}">{{ label }}</button>
+        {% endfor %}
+    </div>
+    <input type="hidden" id="outcome" name="outcome" value="">
+    <span class="divider" aria-hidden="true"></span>
+    <label class="field-inline" title="Task id">
+        <svg class="icon sm" aria-hidden="true"><use href="/static/icons.svg#i-organization"/></svg>
+        <input id="task_id" name="task_id" placeholder="Task id" aria-label="Task id">
+    </label>
+    <label class="field-inline" title="Agent">
+        <svg class="icon sm" aria-hidden="true"><use href="/static/icons.svg#i-person"/></svg>
+        <input id="agent_id" name="agent_id" placeholder="Agent" aria-label="Agent">
+    </label>
+    <label class="field-inline" title="Principal: the person the agent acted for">
+        <svg class="icon sm" aria-hidden="true"><use href="/static/icons.svg#i-people-team"/></svg>
+        <input id="principal_id" name="principal_id" placeholder="Principal, e.g. kc:alice" aria-label="Principal">
+    </label>
+    <label class="field-inline" title="Scope">
+        <svg class="icon sm" aria-hidden="true"><use href="/static/icons.svg#i-key"/></svg>
+        <input id="scope" name="scope" placeholder="Scope" aria-label="Scope">
+    </label>
+    <label class="field-inline" title="Decision id">
+        <svg class="icon sm" aria-hidden="true"><use href="/static/icons.svg#i-document-search"/></svg>
+        <input id="decision_id" name="decision_id" placeholder="Decision id" aria-label="Decision id">
+    </label>
+    <button type="submit" class="btn primary sm">
+        <svg class="icon sm" aria-hidden="true"><use href="/static/icons.svg#i-search"/></svg>Search</button>
+    <span class="push count-label" id="count"></span>
+    <span class="pager" id="pager">
+        <button type="button" class="btn subtle icon-only" id="prev" title="Previous page" aria-label="Previous page" disabled>
+            <svg class="icon flip" aria-hidden="true"><use href="/static/icons.svg#i-chevron-right"/></svg></button>
+        <button type="button" class="btn subtle icon-only" id="next" title="Next page" aria-label="Next page" disabled>
+            <svg class="icon" aria-hidden="true"><use href="/static/icons.svg#i-chevron-right"/></svg></button>
+    </span>
+</form>
+{% endblock %}
 
 {% block content %}
-<form class="filters" id="search-form">
-    <div>
-        <label for="decision_id">Decision id</label>
-        <input id="decision_id" name="decision_id" placeholder="uuid">
-    </div>
-    <div>
-        <label for="task_id">Task id</label>
-        <input id="task_id" name="task_id" placeholder="uuid">
-    </div>
-    <div>
-        <label for="agent_id">Agent</label>
-        <input id="agent_id" name="agent_id" placeholder="agt-1">
-    </div>
-    <div>
-        <label for="principal_id">Principal</label>
-        <input id="principal_id" name="principal_id" placeholder="kc:alice">
-    </div>
-    <div>
-        <label for="scope">Scope</label>
-        <input id="scope" name="scope" placeholder="payment:initiate">
-    </div>
-    <div>
-        <label for="outcome">Outcome</label>
-        <select id="outcome" name="outcome">
-            <option value="">All</option>
-            <option value="allow">Allow</option>
-            <option value="deny">Deny</option>
-            <option value="escalate">Escalate</option>
-        </select>
-    </div>
-    <button type="submit" class="primary">Search</button>
-</form>
-
-<div class="count" id="count"></div>
-<div style="display:flex; align-items:center; justify-content:space-between; margin-bottom:0.75rem;">
-    <div class="count" id="count" style="margin-bottom:0;"></div>
-    <div style="display:flex; align-items:center; gap:0.5rem;">
-        <span class="dim">Density:</span>
-        <button type="button" class="btn small ghost" onclick="AgentIAM.setDensity('compact')">Compact</button>
-        <button type="button" class="btn small ghost" onclick="AgentIAM.setDensity('relaxed')">Relaxed</button>
-    </div>
+<div class="invariant" id="verify-banner" hidden>
+    <span class="lamp"></span>
+    <span class="verdict" id="verify-verdict"></span>
+    <span class="meta" id="verify-meta"></span>
 </div>
 
-<div class="table-wrap">
-    <table>
-        <thead>
-        <tr>
-            <th>Time</th><th>Outcome</th><th>Agent</th><th>Principal</th>
-            <th>Scope</th><th>Tool</th><th>Why</th>
-        </tr>
-        </thead>
-        <tbody id="rows"></tbody>
-    </table>
+<div class="card grid-card">
+    <div class="table-wrap">
+        <table class="grid">
+            <thead>
+            <tr>
+                <th>Time</th><th>Outcome</th><th>Agent</th><th>On behalf of</th>
+                <th>Scope</th><th>Tool</th><th>Why</th><th class="num">Seq</th>
+            </tr>
+            </thead>
+            <tbody id="rows"></tbody>
+        </table>
+        <div class="empty" id="empty">
+            <svg class="icon xl" aria-hidden="true"><use href="/static/icons.svg#i-document-search"/></svg>
+            <span id="empty-text">Searching…</span>
+        </div>
+    </div>
 </div>
-<div class="empty" id="empty">Search above, or leave every field blank and submit to browse everything.</div>
-<div class="pager" id="pager"></div>
-
-<section>
-    <div class="section-head">
-        <h2>Chain integrity</h2>
-        <span class="aside">hash-chained, verified server-side</span>
-    </div>
-    <button class="secondary" id="verify-btn" type="button">Verify chain</button>
-    <div class="invariant" id="verify-banner" style="display:none; margin-top:1rem;">
-        <span class="lamp"></span>
-        <span class="verdict" id="verify-verdict"></span>
-        <span class="meta" id="verify-meta"></span>
-    </div>
-</section>
 
 {# One drawer carrying both halves of the answer to "who authorized this?": the record
    itself, and the custody chain of the task it belongs to. They were two separate places
@@ -83,24 +82,32 @@
     <div class="drawer-head">
         <span class="title">Record</span>
         <span id="d-outcome"></span>
-        <button type="button" class="close" aria-label="Close">&times;</button>
+        <button type="button" class="close" aria-label="Close" title="Close (Esc)">
+            <svg class="icon" aria-hidden="true"><use href="/static/icons.svg#i-dismiss"/></svg></button>
     </div>
     <div class="drawer-body">
         <div class="drawer-section">
             <h3>Why</h3>
-            <div id="d-why" class="small" style="color:var(--text-2); line-height:1.6"></div>
+            <div id="d-why" class="why-text"></div>
         </div>
         <div class="drawer-section">
             <h3>Record</h3>
             <dl class="kv" id="d-record"></dl>
         </div>
         <div class="drawer-section">
-            <h3>Custody chain — task <span class="mono" id="custody-task"></span></h3>
+            <h3>Custody chain</h3>
+            <p class="dim custody-task">Task <span class="mono" id="custody-task"></span></p>
             {# The answer to the question this drawer is opened to ask, above the chain
                rather than inside it: every link shares one principal, so repeating it on
                each row would bury the name it exists to show. #}
             <div id="custody-principal" class="custody-principal" hidden></div>
-            <div class="chain" id="custody-chain"></div>
+            <ol class="timeline" id="custody-chain"></ol>
+        </div>
+        <div class="drawer-actions">
+            <a class="btn" id="d-tree" href="/identity-tree">
+                <svg class="icon" aria-hidden="true"><use href="/static/icons.svg#i-organization"/></svg>Open the tree</a>
+            <a class="btn" id="d-custody" href="/custody">
+                <svg class="icon" aria-hidden="true"><use href="/static/icons.svg#i-certificate"/></svg>Prove a payment</a>
         </div>
     </div>
 </aside>
@@ -109,7 +116,7 @@
 {% block scripts %}
 <script>
 {% if has_database %}
-const PAGE_SIZE = 25;
+const PAGE_SIZE = 50;
 let offset = 0;
 let lastParams = new URLSearchParams();
 
@@ -117,9 +124,10 @@ const inspector = AgentIAM.drawer(
     document.getElementById("drawer"),
     document.getElementById("drawer-backdrop"));
 
-function cell(text) {
+function cell(text, cls) {
     const td = document.createElement("td");
     td.textContent = text ?? "";
+    if (cls) td.className = cls;
     return td;
 }
 
@@ -133,6 +141,13 @@ function principalCell(id) {
         td.textContent = "—";
     }
     return td;
+}
+
+function stamp(ts) {
+    const when = new Date(ts);
+    if (isNaN(when)) return ts || "";
+    return when.toLocaleDateString([], { month: "short", day: "numeric" }) + " "
+        + when.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false });
 }
 
 function inspect(d, tr) {
@@ -170,34 +185,37 @@ function inspect(d, tr) {
         ["Chain seq", d.seq],
     ]);
 
+    document.getElementById("d-tree").href = d.task_id
+        ? "/identity-tree?task_id=" + encodeURIComponent(d.task_id) : "/identity-tree";
+
     loadCustody(d.task_id);
     inspector.open();
 }
 
 function renderRow(d) {
     const tr = document.createElement("tr");
-    tr.className = "hit";
     const isDeny = (d.outcome || "").toLowerCase() === "deny";
     tr.className = "hit" + (isDeny ? " row-deny" : "");
     tr.title = "Open this record and its task's custody chain";
+    tr.tabIndex = 0;
 
-    const time = cell((d.timestamp || "").replace("T", " ").slice(0, 19));
-    time.className = "mono";
+    const time = cell(stamp(d.timestamp), "time");
+    time.title = d.timestamp || "";
     tr.appendChild(time);
 
     const out = document.createElement("td");
     out.appendChild(AgentIAM.pill(d.outcome));
     tr.appendChild(out);
 
-    tr.appendChild(cell(d.agent_id));
+    tr.appendChild(cell(d.agent_id, "agent"));
     tr.appendChild(principalCell(d.principal_id));
-    const scope = cell(d.scope); scope.className = "mono"; tr.appendChild(scope);
-    const tool = cell(d.tool_id); tool.className = "mono"; tr.appendChild(tool);
-    const why = cell(d.explanation);
-    why.className = "why" + (d.outcome === "allow" ? "" : " refused");
-    tr.appendChild(why);
+    tr.appendChild(cell(d.scope, "mono"));
+    tr.appendChild(cell(d.tool_id, "mono dim-cell"));
+    tr.appendChild(cell(d.outcome === "allow" ? "–" : d.explanation, "why" + (d.outcome === "allow" ? "" : " refused")));
+    tr.appendChild(cell(d.seq, "num dim-cell"));
 
     tr.addEventListener("click", () => inspect(d, tr));
+    tr.addEventListener("keydown", (e) => { if (e.key === "Enter") inspect(d, tr); });
     return tr;
 }
 
@@ -207,69 +225,98 @@ async function runSearch(params, newOffset) {
     params.set("offset", offset);
     lastParams = params;
 
-    const resp = await fetch("/v1/audit/search?" + params.toString());
-    const data = await resp.json();
-
     const rows = document.getElementById("rows");
+    let data;
+    try {
+        const resp = await fetch("/v1/audit/search?" + params.toString());
+        if (!resp.ok) throw new Error("HTTP " + resp.status);
+        data = await resp.json();
+    } catch (err) {
+        rows.textContent = "";
+        document.getElementById("empty").hidden = false;
+        document.getElementById("empty-text").textContent = "The search failed: " + err.message;
+        return;
+    }
+
     rows.textContent = "";
     for (const d of data.results) rows.appendChild(renderRow(d));
 
-    document.getElementById("empty").style.display = data.results.length ? "none" : "block";
-    document.getElementById("count").textContent =
-        data.total + " record" + (data.total === 1 ? "" : "s") + " matched";
+    document.getElementById("empty").hidden = data.results.length > 0;
+    document.getElementById("empty-text").textContent = "No records match this search.";
+    const first = data.total ? offset + 1 : 0;
+    document.getElementById("count").textContent = data.total
+        ? first.toLocaleString() + "–" + (offset + data.results.length).toLocaleString() + " of " + data.total.toLocaleString()
+        : "0 records";
 
-    const pager = document.getElementById("pager");
-    pager.textContent = "";
-    if (offset > 0) {
-        const prev = document.createElement("button");
-        prev.className = "secondary"; prev.type = "button"; prev.textContent = "Previous";
-        prev.addEventListener("click", () => runSearch(lastParams, Math.max(0, offset - PAGE_SIZE)));
-        pager.appendChild(prev);
+    document.getElementById("prev").disabled = offset <= 0;
+    document.getElementById("next").disabled = offset + data.results.length >= data.total;
+}
+
+document.getElementById("prev").addEventListener("click", () => runSearch(lastParams, Math.max(0, offset - PAGE_SIZE)));
+document.getElementById("next").addEventListener("click", () => runSearch(lastParams, offset + PAGE_SIZE));
+
+function currentParams() {
+    const form = new FormData(document.getElementById("search-form"));
+    const params = new URLSearchParams();
+    for (const [key, value] of form.entries()) {
+        if (String(value).trim() !== "") params.set(key, String(value).trim());
     }
-    if (offset + data.results.length < data.total) {
-        const next = document.createElement("button");
-        next.className = "secondary"; next.type = "button"; next.textContent = "Next";
-        next.addEventListener("click", () => runSearch(lastParams, offset + PAGE_SIZE));
-        pager.appendChild(next);
+    return params;
+}
+
+function selectOutcome(value) {
+    document.getElementById("outcome").value = value;
+    for (const tab of document.querySelectorAll("#outcome-tabs [data-outcome]")) {
+        tab.setAttribute("aria-selected", String(tab.dataset.outcome === value));
     }
+}
+for (const tab of document.querySelectorAll("#outcome-tabs [data-outcome]")) {
+    tab.addEventListener("click", () => { selectOutcome(tab.dataset.outcome); runSearch(currentParams(), 0); });
 }
 
 document.getElementById("search-form").addEventListener("submit", (e) => {
     e.preventDefault();
-    const form = new FormData(e.target);
-    const params = new URLSearchParams();
-    for (const [key, value] of form.entries()) {
-        if (String(value).trim() !== "") params.set(key, value);
-    }
-    runSearch(params, 0);
+    runSearch(currentParams(), 0);
 });
 
 async function loadCustody(taskId) {
     const chain = document.getElementById("custody-chain");
     chain.textContent = "";
     document.getElementById("custody-task").textContent = taskId || "—";
+    const principalBox = document.getElementById("custody-principal");
+    principalBox.hidden = true;
 
     if (!taskId) {
-        const d = document.createElement("div");
-        d.className = "empty";
+        const d = document.createElement("li");
+        d.className = "dim";
         d.textContent = "This record carries no task id, so it has no chain to walk.";
         chain.appendChild(d);
         return;
     }
 
-    const resp = await fetch("/v1/audit/custody/" + encodeURIComponent(taskId));
-    const data = await resp.json();
+    let data;
+    try {
+        const resp = await fetch("/v1/audit/custody/" + encodeURIComponent(taskId));
+        if (!resp.ok) throw new Error("HTTP " + resp.status);
+        data = await resp.json();
+    } catch (err) {
+        const d = document.createElement("li");
+        d.className = "dim";
+        d.textContent = "Could not load the custody chain: " + err.message;
+        chain.appendChild(d);
+        return;
+    }
 
     document.getElementById("custody-task").textContent = data.task_id;
 
     // Who authorized all of this. Bound into the signed root token and read back off it by
     // the enforcement point, so it cannot be set by a request header — which is what makes
     // it worth showing rather than just logging.
-    const principalBox = document.getElementById("custody-principal");
     const principals = data.principals || [];
     principalBox.textContent = "";
     principalBox.hidden = principals.length === 0;
     if (principals.length) {
+        principalBox.appendChild(AgentIAM.icon("person"));
         const label = document.createElement("span");
         label.className = "custody-principal-label";
         label.textContent = "Authorized by";
@@ -296,29 +343,28 @@ async function loadCustody(taskId) {
     }
 
     if (!data.entries.length) {
-        const d = document.createElement("div");
-        d.className = "empty";
+        const d = document.createElement("li");
+        d.className = "dim";
         d.textContent = "No custody records for this task.";
         chain.appendChild(d);
     }
 
     for (const entry of data.entries) {
-        const link = document.createElement("div");
-        link.className = "link " + (entry.outcome || "");
+        const link = document.createElement("li");
+        link.className = "step " + (entry.outcome || "");
 
         const head = document.createElement("div");
         head.className = "head";
-        const who = document.createElement("span");
-        who.className = "who";
+        const who = document.createElement("b");
         who.textContent = entry.agent_id;
         const depth = document.createElement("span");
-        depth.className = "depth";
+        depth.className = "dim";
         depth.textContent = "depth " + entry.depth;
         head.append(who, AgentIAM.pill(entry.outcome), depth);
         link.appendChild(head);
 
         const what = document.createElement("div");
-        what.className = "dim mono";
+        what.className = "what mono";
         what.textContent = entry.scope + " · " + entry.tool_id;
         link.appendChild(what);
 
@@ -335,9 +381,9 @@ document.getElementById("verify-btn").addEventListener("click", async () => {
     const banner = document.getElementById("verify-banner");
     const verdict = document.getElementById("verify-verdict");
     const meta = document.getElementById("verify-meta");
-    banner.style.display = "flex";
+    banner.hidden = false;
     banner.className = "invariant";
-    verdict.textContent = "verifying…";
+    verdict.textContent = "Verifying the chain…";
     meta.textContent = "";
 
     try {
@@ -345,14 +391,15 @@ document.getElementById("verify-btn").addEventListener("click", async () => {
         const data = await resp.json();
         banner.className = "invariant " + (data.ok ? "ok" : "bad");
         verdict.textContent = data.ok
-            ? "chain intact"
-            : "chain broken at seq " + data.first_bad_seq;
+            ? "Chain intact: no record has been edited, removed or reordered"
+            : "Chain broken at seq " + data.first_bad_seq;
         meta.textContent = data.ok
-            ? data.checked + " record(s) verified"
+            ? data.checked.toLocaleString() + " record(s) verified"
             : data.detail;
+        AgentIAM.toast(data.ok ? "Audit chain verified" : "Audit chain broken", data.ok ? "ok" : "bad");
     } catch (err) {
         banner.className = "invariant bad";
-        verdict.textContent = "could not verify";
+        verdict.textContent = "Could not verify";
         meta.textContent = String(err);
     }
 });
@@ -360,20 +407,18 @@ document.getElementById("verify-btn").addEventListener("click", async () => {
 // Prefill from the query string so "trace in audit" on a live decision lands on that
 // task's records rather than on an empty form the operator has to retype into.
 const incoming = new URLSearchParams(location.search);
-const prefill = new URLSearchParams();
-for (const key of ["decision_id", "task_id", "agent_id", "principal_id", "scope", "outcome"]) {
+for (const key of ["decision_id", "task_id", "agent_id", "principal_id", "scope"]) {
     const value = incoming.get(key);
-    if (value) {
-        const field = document.getElementById(key);
-        if (field) field.value = value;
-        prefill.set(key, value);
-    }
+    const field = document.getElementById(key);
+    if (value && field) field.value = value;
 }
-runSearch(prefill, 0);
+selectOutcome(incoming.get("outcome") || "");
+runSearch(currentParams(), 0);
 {% else %}
-document.getElementById("empty").textContent =
+document.getElementById("empty-text").textContent =
     "The control plane was started without a database, so there is nothing to search.";
 document.getElementById("verify-btn").disabled = true;
+document.getElementById("count").textContent = "no database configured";
 {% endif %}
 </script>
 {% endblock %}

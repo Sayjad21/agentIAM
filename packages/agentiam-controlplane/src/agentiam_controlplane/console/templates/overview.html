@@ -1,399 +1,268 @@
 {% extends "base.html" %}
 
-{% block title %}Overview{% endblock %}
-{% block page_title %}Control Center{% endblock %}
-{% block page_sub %}Autonomous identity, cryptographic delegation, and spend invariant enforcement for AI agent swarms.{% endblock %}
-
-{% block head_extra %}
-<style>
-    /* Precision Infrastructure Overview Overrides */
-    .activity-ring-container {
-        position: relative;
-        width: 110px;
-        height: 110px;
-        display: grid;
-        place-items: center;
-        flex: 0 0 auto;
-    }
-    .activity-ring-svg {
-        transform: rotate(-90deg);
-        width: 110px;
-        height: 110px;
-    }
-    .ring-bg {
-        fill: none;
-        stroke: var(--surface-subtle);
-        stroke-width: 8;
-    }
-    .ring-val-available {
-        fill: none;
-        stroke: var(--brand);
-        stroke-width: 8;
-        stroke-linecap: round;
-        transition: stroke-dashoffset 0.8s var(--ease);
-    }
-    .ring-val-committed {
-        fill: none;
-        stroke: #38BDF8;
-        stroke-width: 6;
-        stroke-linecap: round;
-        transition: stroke-dashoffset 0.8s var(--ease);
-    }
-    .ring-center-stat {
-        position: absolute;
-        text-align: center;
-        display: flex;
-        flex-direction: column;
-        align-items: center;
-    }
-    .ring-center-glyph {
-        font-size: 1.1rem;
-        color: var(--brand);
-    }
-    .ring-center-sub {
-        font-family: var(--font-mono);
-        font-size: 0.62rem;
-        font-weight: 700;
-        text-transform: uppercase;
-        letter-spacing: 0.06em;
-        color: var(--text-3);
-    }
-</style>
+{% block title %}Home{% endblock %}
+{% block page_title %}Home{% endblock %}
+{% block page_sub %}What AgentIAM is enforcing right now: the budget each task may spend, every decision at the enforcement point, and anything waiting for a person.{% endblock %}
+{% block page_actions %}
+<a class="btn" href="/identity-tree"><svg class="icon" aria-hidden="true"><use href="/static/icons.svg#i-organization"/></svg>Open the tree</a>
+<a class="btn primary" href="/run"><svg class="icon" aria-hidden="true"><use href="/static/icons.svg#i-play"/></svg>Run a task</a>
 {% endblock %}
 
 {% block content %}
-<!-- Enterprise Overview Bento Grid -->
-<div class="bento-overview">
-    <!-- Bento Left: Capital Ceilings & Activity Meter -->
-    <div class="hero-gauge-card">
-        <div class="gauge-card-header">
-            <span class="kicker">Capital Ceilings &amp; Invariants</span>
-            <span class="badge-pill">ACTIVE POOLS</span>
+<div class="home">
+    <section class="kpis" aria-label="Key figures">
+        <div class="kpi card">
+            <div class="kpi-label"><svg class="icon sm" aria-hidden="true"><use href="/static/icons.svg#i-wallet"/></svg>Available to spend</div>
+            <div class="kpi-value num" id="k-available">–</div>
+            <div class="kpi-note" id="k-available-note">Reading the ledger…</div>
         </div>
-
-        <div class="gauge-body">
-            <!-- Circular Capacity Visualizer -->
-            <div class="activity-ring-container">
-                <svg class="activity-ring-svg" viewBox="0 0 120 120">
-                    <circle class="ring-bg" cx="60" cy="60" r="48" />
-                    <circle class="ring-val-available" id="ring-available" cx="60" cy="60" r="48" stroke-dasharray="301.59" stroke-dashoffset="301.59" />
-                    <circle class="ring-bg" cx="60" cy="60" r="34" stroke-width="6" />
-                    <circle class="ring-val-committed" id="ring-committed" cx="60" cy="60" r="34" stroke-dasharray="213.62" stroke-dashoffset="213.62" />
-                </svg>
-                <div class="ring-center-stat">
-                    <span class="ring-center-glyph">⚡</span>
-                    <span class="ring-center-sub">LEDGER</span>
-                </div>
-            </div>
-
-            <!-- Main Metric Figure -->
-            <div class="gauge-val-block">
-                <span class="gauge-val-label">Total Available Capital</span>
-                <div class="gauge-hero-val">
-                    <span class="hero-num" id="available">–</span>
-                    <span class="currency-tag" id="currency"></span>
-                </div>
-                <div class="gauge-sub-caption">Across all allocated budget pools &amp; active sub-agent leases</div>
-            </div>
+        <div class="kpi card">
+            <div class="kpi-label"><svg class="icon sm" aria-hidden="true"><use href="/static/icons.svg#i-money"/></svg>Spent</div>
+            <div class="kpi-value num" id="k-spent">–</div>
+            <div class="kpi-note" id="k-spent-note">&nbsp;</div>
         </div>
-
-        <!-- 3 Mini Telemetry Pods -->
-        <div class="metric-strip">
-            <div class="metric-pod">
-                <div class="m-label">Budget Pools</div>
-                <div class="m-val" id="pools">–</div>
-            </div>
-            <div class="metric-pod">
-                <div class="m-label">Active Leases</div>
-                <div class="m-val" id="leases">–</div>
-            </div>
-            <div class="metric-pod">
-                <div class="m-label">Committed Spend</div>
-                <div class="m-val" id="committed">–</div>
-            </div>
+        <div class="kpi card">
+            <div class="kpi-label"><svg class="icon sm" aria-hidden="true"><use href="/static/icons.svg#i-task-list-ltr"/></svg>Decisions</div>
+            <div class="kpi-value num" id="k-decisions">–</div>
+            <div class="kpi-note" id="k-decisions-note">&nbsp;</div>
         </div>
-    </div>
+        <a class="kpi card link" href="/escalations">
+            <div class="kpi-label"><svg class="icon sm" aria-hidden="true"><use href="/static/icons.svg#i-approvals-app"/></svg>Waiting for approval</div>
+            <div class="kpi-value num" id="k-waiting">–</div>
+            <div class="kpi-note" id="k-waiting-note">&nbsp;</div>
+        </a>
+    </section>
 
-    <!-- Bento Right: Invariant Health & Cryptographic Seal -->
-    <div class="invariant-card" id="banner">
-        <div>
-            <div class="radar-header">
-                <span class="kicker">Cryptographic Verification</span>
-                <div class="beacon-wrapper">
-                    <span class="orb-lamp lamp"></span>
-                </div>
-            </div>
-
-            <div class="radar-verdict-wrap">
-                <h2 class="verdict-title verdict" id="verdict">Verifying invariants…</h2>
-                <div class="verdict-sub meta" id="checkmeta">Sweeping ledger state…</div>
-            </div>
+    <section class="card pools-card" aria-labelledby="pools-title">
+        <div class="card-head">
+            <h2 id="pools-title">Budget pools</h2>
+            <a class="btn subtle sm" href="/budgets">All budgets</a>
         </div>
+        <div id="pools" class="pool-list"><div class="skeleton-row"></div><div class="skeleton-row"></div></div>
+        <dl class="totals" aria-label="All pools together">
+            <div><dt>Total budgeted</dt><dd id="t-total">–</dd></div>
+            <div><dt><i class="sw committed"></i>Spent</dt><dd id="t-committed">–</dd></div>
+            <div><dt><i class="sw leased"></i>On lease to a PEP</dt><dd id="t-leased">–</dd></div>
+            <div><dt><i class="sw allocated"></i>Given to sub-tasks</dt><dd id="t-allocated">–</dd></div>
+            <div><dt><i class="sw available"></i>Available</dt><dd id="t-available">–</dd></div>
+        </dl>
+    </section>
 
-        <div class="guarantees-list">
-            <div class="guarantee-item"><span class="chk">✓</span> Mathematical Balance Invariant Verified</div>
-            <div class="guarantee-item"><span class="chk">✓</span> Automatic TTL Lease Expiry Reaper Active</div>
-            <div class="guarantee-item"><span class="chk">✓</span> Monotonic SHA-256 Hash Chained Audit</div>
+    <section class="card ledger-card" aria-labelledby="ledger-title">
+        <div class="card-head"><h2 id="ledger-title">Ledger</h2></div>
+        <div class="invariant" id="banner">
+            <span class="lamp"></span>
+            <span class="verdict" id="verdict">Checking…</span>
         </div>
-    </div>
+        <p class="checks-intro">Checked in one read of the ledger, every 5 seconds:</p>
+        <ul class="checks">
+            <li>Spent + on lease + given to sub-tasks never exceeds a pool's total</li>
+            <li>Spent equals the sum of settled payments</li>
+            <li>On lease equals what active leases still hold</li>
+            <li>Given to sub-tasks equals the sub-tasks' totals</li>
+        </ul>
+        <p class="dim" id="checkmeta">&nbsp;</p>
+    </section>
+
+    <section class="card recent-card" aria-labelledby="recent-title">
+        <div class="card-head">
+            <h2 id="recent-title">Recent decisions</h2>
+            <span class="live" id="live"><span class="dot"></span>Updating</span>
+            <a class="btn subtle sm" href="/decisions">All decisions</a>
+        </div>
+        <div class="grid-scroll">
+            <table class="recent">
+                <thead><tr><th>Time</th><th>Outcome</th><th>Agent</th><th>Scope</th><th>Reason</th><th class="num">Took</th></tr></thead>
+                <tbody id="recent"><tr><td colspan="6" class="empty-cell">No decisions yet. <a href="/run">Run a task</a> to make some.</td></tr></tbody>
+            </table>
+        </div>
+    </section>
+
+    <section class="card health-card" aria-labelledby="health-title">
+        <div class="card-head"><h2 id="health-title">Services</h2></div>
+        <ul class="health" id="checks"><li class="dim">Asking the control plane…</li></ul>
+    </section>
+
+    <section class="card path-card" aria-labelledby="path-title">
+        <div class="card-head"><h2 id="path-title">Walk through it</h2></div>
+        <ol class="path">
+            <li><a href="/run"><svg class="icon" aria-hidden="true"><use href="/static/icons.svg#i-play"/></svg><span><b>Run a task</b><span>Approve a task with a ceiling, then hand narrower authority to sub-agents.</span></span></a></li>
+            <li><a href="/identity-tree"><svg class="icon" aria-hidden="true"><use href="/static/icons.svg#i-organization"/></svg><span><b>Watch the tree</b><span>Every agent, what it may spend, and where a payee came from.</span></span></a></li>
+            <li><a href="/escalations"><svg class="icon" aria-hidden="true"><use href="/static/icons.svg#i-approvals-app"/></svg><span><b>Decide an escalation</b><span>A person approves or narrows what an agent asked for.</span></span></a></li>
+            <li><a href="/custody"><svg class="icon" aria-hidden="true"><use href="/static/icons.svg#i-certificate"/></svg><span><b>Prove a payment</b><span>Export its signed history and check it without the database.</span></span></a></li>
+        </ol>
+    </section>
 </div>
-
-<!-- Section: Subsystems Telemetry Deck -->
-<section class="subsystems-section">
-    <div class="section-head">
-        <h2>Subsystems Telemetry</h2>
-        <span class="aside">Live <span class="mono">/readyz</span> Probe</span>
-    </div>
-    <div class="subsystems-grid" id="checks">
-        <span class="muted">Querying control plane readiness…</span>
-    </div>
-</section>
-
-<!-- Section: Real-Time Enforcement Radar -->
-<div class="decision-radar-card">
-    <div class="radar-top-row">
-        <div class="radar-badge">
-            <span class="radar-pulse-dot"></span>
-            <span>Real-Time Enforcement Radar</span>
-        </div>
-        <a class="btn ghost small" href="/decisions">Open Full Stream &rarr;</a>
-    </div>
-    <table class="radar-table">
-        <thead>
-            <tr>
-                <th>Verdict</th>
-                <th>Principal / Agent</th>
-                <th>Operation</th>
-                <th>Target Resource</th>
-                <th>Latency</th>
-            </tr>
-        </thead>
-        <tbody id="decision-preview-body">
-            <tr><td colspan="5" class="muted">No decisions recorded yet.</td></tr>
-        </tbody>
-    </table>
-</div>
-
-<!-- Section: Command Launchpad -->
-<section>
-    <div class="section-head">
-        <h2>Command Launchpad</h2>
-        <span class="aside">Direct Operational Surfaces</span>
-    </div>
-    <div class="action-bento">
-        <a class="action-tile wide" href="/run" style="--tile-hue: #059669;">
-            <div>
-                <div class="tile-header">
-                    <div class="tile-glyph-squircle">▶</div>
-                    <span class="tile-title">Run a Task <span class="tile-arrow">&rarr;</span></span>
-                </div>
-                <p class="tile-desc">Approve a parent task, set its hard budget ceiling, delegate authority to autonomous sub-agents, and observe live enforcement decisions in real time.</p>
-            </div>
-        </a>
-
-        <a class="action-tile wide" href="/identity-tree" style="--tile-hue: #0284C7;">
-            <div>
-                <div class="tile-header">
-                    <div class="tile-glyph-squircle">⑂</div>
-                    <span class="tile-title">Identity &amp; Delegation Tree <span class="tile-arrow">&rarr;</span></span>
-                </div>
-                <p class="tile-desc">Explore the cryptographic delegation graph. Inspect parent-child authority provenance, remaining budget quotas, and token attenuation blocks.</p>
-            </div>
-        </a>
-
-        <a class="action-tile" href="/decisions" style="--tile-hue: #0284C7;">
-            <div>
-                <div class="tile-header">
-                    <div class="tile-glyph-squircle">⚡</div>
-                    <span class="tile-title">Live Decisions <span class="tile-arrow">&rarr;</span></span>
-                </div>
-                <p class="tile-desc">Inspect real-time policy evaluation events. Filter by agent, scope, or outcome with instant caveat diagnosis.</p>
-            </div>
-        </a>
-
-        <a class="action-tile" href="/budgets" style="--tile-hue: #0D9488;">
-            <div>
-                <div class="tile-header">
-                    <div class="tile-glyph-squircle">◎</div>
-                    <span class="tile-title">Budgets &amp; Leases <span class="tile-arrow">&rarr;</span></span>
-                </div>
-                <p class="tile-desc">Audit pool ceilings, committed capital vs active leases, and ensure zero-leak ledger balance invariants.</p>
-            </div>
-        </a>
-
-        <a class="action-tile" href="/policy" style="--tile-hue: #334155;">
-            <div>
-                <div class="tile-header">
-                    <div class="tile-glyph-squircle">§</div>
-                    <span class="tile-title">Policy Authoring <span class="tile-arrow">&rarr;</span></span>
-                </div>
-                <p class="tile-desc">Compile natural language intentions into formal Cedar authorization policies with automatic regression test diffs.</p>
-            </div>
-        </a>
-
-        <a class="action-tile" href="/escalations" style="--tile-hue: #D97706;">
-            <div>
-                <div class="tile-header">
-                    <div class="tile-glyph-squircle">⚑</div>
-                    <span class="tile-title">Escalations Queue <span class="tile-arrow">&rarr;</span></span>
-                </div>
-                <p class="tile-desc">Review high-stakes actions paused for human authorization. Narrow authority amounts or scopes before granting approval.</p>
-            </div>
-        </a>
-    </div>
-</section>
 {% endblock %}
 
 {% block scripts %}
 <script>
-// Dynamic SVG Activity Ring Animation
-function updateActivityRings(available, committed) {
-    const total = available + committed;
-    const availableRing = document.getElementById("ring-available");
-    const committedRing = document.getElementById("ring-committed");
-    
-    if (availableRing && total > 0) {
-        const circumAvailable = 2 * Math.PI * 48; // 301.59
-        const availRatio = Math.min(1, Math.max(0, available / total));
-        availableRing.style.strokeDashoffset = (circumAvailable * (1 - availRatio)).toString();
-    }
-    
-    if (committedRing && total > 0) {
-        const circumCommitted = 2 * Math.PI * 34; // 213.62
-        const commRatio = Math.min(1, Math.max(0, committed / total));
-        committedRing.style.strokeDashoffset = (circumCommitted * (1 - commRatio)).toString();
-    }
-}
+(function () {
+    "use strict";
+    const $ = (id) => document.getElementById(id);
+    const NAMES = {
+        database: ["Ledger database", "Postgres"],
+        escalations: ["Approval queue", "Escalations wait here for a person"],
+        auth: ["Single sign-on", "OIDC"],
+        demo_login: ["Demo sign-in", "Pick an approver without a password"],
+        revocation_publisher: ["Revocation feed", "Tells every PEP a token is revoked"],
+        policy_publishing: ["Policy publishing", "Signed bundles to every PEP"],
+        audit_signing: ["Audit signing", "Signed checkpoints over the record chain"],
+    };
+    const WORDS = { OK: "Allowed", ESCALATE: "Escalated" };
 
-async function loadChecks() {
-    const box = document.getElementById("checks");
-    try {
-        const resp = await fetch("/readyz", { cache: "no-store" });
-        const data = await resp.json();
-        box.textContent = "";
-        
-        const friendlyNames = {
-            "database": "PostgreSQL Ledger",
-            "escalations": "Human Escalation Queue",
-            "auth": "OIDC Identity Provider",
-            "demo_login": "Development Session Mode",
-            "revocation_publisher": "Revocation Event Stream"
-        };
-        
-        for (const [name, ok] of Object.entries(data.checks || {})) {
-            const pod = document.createElement("div");
-            pod.className = "subsystem-pod";
-            
-            const unconfigured = !ok && name === "auth";
-            const top = document.createElement("div");
-            top.className = "pod-top";
-            
-            const title = document.createElement("span");
-            title.className = "pod-title";
-            title.textContent = friendlyNames[name] || name;
-            
-            const led = document.createElement("span");
-            led.className = "pod-led " + (ok ? "live" : (unconfigured ? "off" : "down"));
-            
-            top.append(title, led);
-            
-            const state = document.createElement("div");
-            state.className = "pod-state " + (ok ? "ready" : (unconfigured ? "unconfigured" : "error"));
-            state.textContent = ok ? "Operational" : (unconfigured ? "Not Configured" : "Degraded");
-            
-            const meta = document.createElement("div");
-            meta.className = "pod-meta";
-            meta.textContent = ok ? "Response < 1ms · Healthy" : (unconfigured ? "Demo Fallback Active" : "Unreachable");
-            
-            pod.append(top, state, meta);
-            box.appendChild(pod);
+    function text(el, value) { el.textContent = value; return el; }
+    function cell(tag, cls, value) { const el = document.createElement(tag); if (cls) el.className = cls; if (value !== undefined) el.textContent = value; return el; }
+    function plural(n, one, many) { return n.toLocaleString() + " " + (n === 1 ? one : many); }
+    function taka(n) { return "৳" + Number(n).toLocaleString("en-US", { maximumFractionDigits: 0 }); }
+
+    async function loadChecks() {
+        const box = $("checks");
+        try {
+            const r = await fetch("/readyz", { cache: "no-store" });
+            const data = await r.json();
+            box.replaceChildren();
+            for (const [name, ok] of Object.entries(data.checks || {})) {
+                const off = !ok && name === "auth";
+                const li = cell("li", ok ? "ok" : off ? "off" : "bad");
+                li.append(AgentIAM.icon(ok ? "checkmark-circle-f" : off ? "info" : "dismiss-circle-f"));
+                const label = cell("span", "what");
+                label.append(cell("b", "", (NAMES[name] || [name])[0]), cell("span", "", (NAMES[name] || ["", ""])[1]));
+                li.append(label, cell("span", "state", ok ? "Running" : off ? "Off · demo sign-in" : "Down"));
+                box.appendChild(li);
+            }
+        } catch (err) {
+            box.replaceChildren(cell("li", "bad", "Could not reach /readyz: " + err));
         }
-    } catch (err) {
-        box.textContent = "";
-        const el = document.createElement("span");
-        el.className = "muted";
-        el.textContent = "could not read /readyz: " + err;
-        box.appendChild(el);
     }
-}
 
-async function loadBudgets() {
-    const banner = document.getElementById("banner");
-    try {
-        const resp = await fetch("/v1/budgets/dashboard", { cache: "no-store" });
-        if (!resp.ok) throw new Error("HTTP " + resp.status);
-        const data = await resp.json();
+    async function loadLedger() {
+        try {
+            const r = await fetch("/v1/budgets/dashboard", { cache: "no-store" });
+            if (!r.ok) throw new Error("HTTP " + r.status);
+            const d = await r.json();
+            $("banner").className = "invariant " + (d.invariants_ok ? "ok" : "bad");
+            text($("verdict"), d.invariants_ok ? "All four hold" : d.violations.length + " violation(s) found");
+            text($("checkmeta"), plural(d.budgets_checked, "budget", "budgets") + " checked in " + d.check_duration_ms + " ms");
 
-        banner.className = "invariant-card " + (data.invariants_ok ? "ok" : "bad");
-        document.getElementById("verdict").textContent = data.invariants_ok
-            ? "All Ledger Invariants Hold"
-            : data.violations.length + " Invariant Violation(s) Detected";
-        document.getElementById("checkmeta").textContent =
-            data.budgets_checked + " budgets swept in " + data.check_duration_ms + " ms without drift";
+            const money = (d.gauges || []).filter((g) => (g.dimension || "").startsWith("spend_"));
+            const sum = (k) => money.reduce((n, g) => n + Number(g[k] || 0), 0);
+            const total = sum("total"), spent = sum("committed"), available = sum("available");
+            text($("k-available"), taka(available));
+            text($("k-available-note"), "of " + taka(total) + " in " + plural(money.length, "pool", "pools") + " · " + AgentIAM.bdt(available).split(" ")[1].replace(/[()]/g, ""));
+            for (const k of ["total", "committed", "leased", "allocated", "available"]) {
+                const dd = $("t-" + k), v = sum(k);
+                dd.replaceChildren(document.createTextNode(taka(v)), cell("small", "", AgentIAM.bdt(v).split(" ")[1].replace(/[()]/g, "")));
+            }
+            text($("k-spent"), taka(spent));
+            text($("k-spent-note"), total ? (100 * spent / total).toFixed(1) + "% of the total, settled by the ledger" : "Nothing budgeted yet");
 
-        // Money lives in `spend_<currency>` dimensions; `tool_calls` and the like are
-        // counts, and adding them to a capital figure would be adding calls to taka.
-        const gauges = data.gauges || [];
-        const money = gauges.filter(g => (g.dimension || "").startsWith("spend_"));
-        const currencies = [...new Set(money.map(g => g.dimension.slice("spend_".length).toUpperCase()))];
-        const poolsCount = gauges.length;
-        const leasesCount = gauges.reduce((n, g) => n + (g.active_leases || 0), 0);
-        const committedVal = money.reduce((n, g) => n + Number(g.committed || 0), 0);
-        const availableVal = money.reduce((n, g) => n + Number(g.available || 0), 0);
-        document.getElementById("currency").textContent =
-            currencies.length === 1 ? currencies[0] : (currencies.length ? "mixed" : "");
-
-        AgentIAM.tick(document.getElementById("pools"), poolsCount);
-        AgentIAM.tick(document.getElementById("leases"), leasesCount);
-        AgentIAM.tick(document.getElementById("committed"), committedVal);
-        AgentIAM.tick(document.getElementById("available"), availableVal);
-
-        updateActivityRings(availableVal, committedVal);
-    } catch (err) {
-        banner.className = "invariant-card";
-        document.getElementById("verdict").textContent = "Ledger Status Standby";
-        document.getElementById("checkmeta").textContent = String(err);
+            const list = $("pools");
+            list.replaceChildren();
+            if (!money.length) { list.append(cell("p", "dim", "No budget pools yet. Starting a task creates one.")); }
+            for (const g of money) {
+                const row = cell("div", "pool-row");
+                const head = cell("div", "pool-head");
+                const name = cell("span", "pool-name");
+                name.append(cell("b", "", "Mandate " + g.mandate_id.slice(0, 8)), cell("span", "dim", " · " + g.dimension.replace("spend_", "").toUpperCase()));
+                head.append(name, cell("span", "pool-total num", taka(g.available) + " available of " + taka(g.total)));
+                const bar = cell("div", "bar");
+                bar.setAttribute("role", "img");
+                bar.setAttribute("aria-label", "Spent " + taka(g.committed) + ", on lease " + taka(g.leased) + ", given to sub-tasks " + taka(g.allocated) + ", available " + taka(g.available));
+                for (const part of ["committed", "leased", "allocated", "available"]) {
+                    const v = Number(g[part] || 0);
+                    if (v <= 0) continue;
+                    const seg = cell("span", "seg " + part);
+                    seg.style.flexGrow = String(v);
+                    seg.title = { committed: "Spent", leased: "On lease", allocated: "Given to sub-tasks", available: "Available" }[part] + ": " + AgentIAM.bdt(v);
+                    bar.appendChild(seg);
+                }
+                const foot = cell("div", "pool-foot dim");
+                foot.textContent = "Spent " + taka(g.committed) + " · on lease " + taka(g.leased) + " in " + plural(g.active_leases, "lease", "leases") + " · given to sub-tasks " + taka(g.allocated);
+                row.append(head, bar, foot);
+                list.appendChild(row);
+            }
+        } catch (err) {
+            $("banner").className = "invariant";
+            text($("verdict"), "Ledger not reachable");
+            text($("checkmeta"), String(err));
+        }
     }
-}
 
-// Attempt to load live decisions into the micro-radar if endpoint is active
-async function loadRecentDecisions() {
-    try {
-        const resp = await fetch("/v1/decisions?limit=3", { cache: "no-store" });
-        if (!resp.ok) return;
-        const data = await resp.json();
-        if (!data.decisions || data.decisions.length === 0) return;
-        
-        const tbody = document.getElementById("decision-preview-body");
-        if (!tbody) return;
-        tbody.innerHTML = "";
-        
-        for (const d of data.decisions) {
+    async function loadWaiting() {
+        try {
+            const r = await fetch("/v1/escalations", { cache: "no-store" });
+            if (!r.ok) throw new Error();
+            const rows = await r.json();
+            text($("k-waiting"), String(rows.length));
+            text($("k-waiting-note"), rows.length ? "Open the queue to decide" : "Nothing waiting");
+        } catch (_) {
+            text($("k-waiting"), "–");
+            text($("k-waiting-note"), "Queue not reachable");
+        }
+    }
+
+    // Decisions: read every page once, then only what is new.
+    const counts = { allow: 0, deny: 0, escalate: 0 };
+    let cursor = 0;
+    let recent = [];
+    async function loadDecisions() {
+        try {
+            for (let pages = 0; pages < 20; pages++) {
+                const r = await fetch("/v1/decisions?limit=500&after_seq=" + cursor, { cache: "no-store" });
+                if (!r.ok) throw new Error("HTTP " + r.status);
+                const d = await r.json();
+                const rows = d.decisions || [];
+                for (const x of rows) counts[x.outcome] = (counts[x.outcome] || 0) + 1;
+                recent = recent.concat(rows).slice(-8);
+                if (rows.length) cursor = rows[rows.length - 1].seq;
+                if (rows.length < 500) break;
+            }
+            const all = counts.allow + counts.deny + counts.escalate;
+            AgentIAM.tick($("k-decisions"), all);
+            text($("k-decisions-note"), counts.allow.toLocaleString() + " allowed · " + counts.deny.toLocaleString() + " refused · " + counts.escalate.toLocaleString() + " escalated");
+            drawRecent();
+            $("live").className = "live on";
+        } catch (_) {
+            $("live").className = "live";
+            text($("live"), "Not updating");
+        }
+    }
+    function drawRecent() {
+        if (!recent.length) return;
+        const body = $("recent");
+        body.replaceChildren();
+        for (const x of recent.slice().reverse()) {
             const tr = document.createElement("tr");
-            const outcomeClass = d.outcome === "allow" ? "allow" : (d.outcome === "deny" ? "deny" : "escalate");
-            tr.innerHTML = `
-                <td><span class="pill ${outcomeClass}">${d.outcome.toUpperCase()}</span></td>
-                <td><span class="mono">${d.agent_id || "anonymous"}</span></td>
-                <td><span class="mono">${d.action || "execute"}</span></td>
-                <td><span class="muted">${d.resource || "system"}</span></td>
-                <td><span class="mono muted">sub-ms</span></td>
-            `;
-            tbody.appendChild(tr);
+            tr.className = "hit";
+            tr.addEventListener("click", () => { location.href = "/decisions"; });
+            const when = new Date(x.timestamp);
+            const outcome = cell("td");
+            outcome.append(AgentIAM.pill(x.outcome));
+            tr.append(
+                cell("td", "time", when.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" })),
+                outcome,
+                cell("td", "", x.agent_id || "–"),
+                cell("td", "mono", x.scope || "–"),
+                cell("td", "reason", x.outcome === "allow" ? "–" : (x.explanation || x.reason_code || "–")),
+                cell("td", "num", (x.latency_us / 1000).toFixed(1) + " ms"),
+            );
+            body.appendChild(tr);
         }
-    } catch (_) {
-        // Leave the empty-state row; a failed fetch is not evidence of any decision.
     }
-}
 
-loadChecks();
-loadRecentDecisions();
-{% if has_database %}
-loadBudgets();
-setInterval(loadBudgets, 5000);
-{% else %}
-document.getElementById("verdict").textContent = "In-Memory Demonstration Mode";
-document.getElementById("checkmeta").textContent =
-    "Control plane active without persistent database — policy authoring and live verification fully enabled.";
-{% endif %}
+    loadChecks();
+    loadWaiting();
+    loadDecisions();
+    {% if has_database %}
+    loadLedger();
+    setInterval(loadLedger, 5000);
+    {% else %}
+    text($("verdict"), "No ledger database is configured");
+    {% endif %}
+    setInterval(loadDecisions, 3000);
+    setInterval(loadWaiting, 10000);
+    setInterval(loadChecks, 30000);
+})();
 </script>
 {% endblock %}

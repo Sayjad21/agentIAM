@@ -6164,3 +6164,40 @@ was re-measured and those overspends disappeared. None of the discarded numbers 
   and the bank's count is the figure reported.
 
 ---
+## ADR-100 — The console is redrawn in Fluent 2 with Teams indigo, a left rail and an Office status bar
+
+**Status:** accepted (2026-12-08) · **Spec:** 15 · **Code:** `console/static/style.css`,
+`console/static/icons.svg`, `console/templates/base.html`
+
+### Context
+
+The console is the demo's main surface, and it read as a generated dashboard: Tailwind's
+slate and sky ramps, monospace capitals for labels, pills on every value and copy that
+claimed more than it showed. The identity tree, the strongest view, opened on an empty
+overlay. Judges and operators both read a familiar enterprise interface faster than a novel
+one, and the one most of them use daily is Microsoft's.
+
+### Decision
+
+- **Fluent 2's tokens and anatomy**, written by hand as CSS custom properties (spec 15 §2):
+  Office's neutral ramp, Fluent's status colours, Segoe UI Variable from the system.
+- **Teams indigo (#5B5FC7) as the one accent.** It is plainly Microsoft, it never collides with
+  the allowed, refused and escalated colours, and it is not the sky blue the old theme used.
+- **A Teams-style left rail, a title bar with a command palette, a command bar per page, one
+  details pane, and an Office status bar** carrying the ledger invariant.
+- **Icons are vendored, not loaded:** about 30 symbols from Fluent UI System Icons (MIT,
+  Microsoft) as one committed SVG sprite with its licence. It is an asset, not a runtime
+  dependency: no package, no build step, no network.
+- **No framework.** Jinja, htmx and d3 stay; the redesign is CSS, templates and a little script.
+
+### Rejected
+
+- **Fluent UI React or Fluent web components.** Either brings a JavaScript toolchain or a
+  runtime package to a console that is served as static files and must work offline.
+- **A web font.** Offline demo; Segoe UI Variable is already on the demo machine, and the
+  fallbacks are close enough elsewhere.
+- **A dark theme.** Projectors wash it out, and a second theme doubles the checking.
+- **Excel green or a charcoal accent.** Green would compete with "allowed"; charcoal leaves the
+  interface without a clear primary action.
+
+---

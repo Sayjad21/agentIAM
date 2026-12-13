@@ -1,6 +1,7 @@
 {#
-  AgentIAM Console Shell — Precision Infrastructure (High-Trust Light Mode)
-  Benchmark: HashiCorp Vault (Helios), Cloudflare Zero Trust, AWS Security Hub
+  The console shell (spec 15 §3): title bar, left rail, page header, status bar.
+  Fluent 2 anatomy, Teams indigo accent (ADR-100). Pages fill page_title, page_sub,
+  page_actions, commandbar and content; the identity tree replaces page_head.
 #}
 <!DOCTYPE html>
 <html lang="en">
@@ -9,109 +10,111 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <meta name="color-scheme" content="light">
     <title>{% block title %}Console{% endblock %} · AgentIAM</title>
-    <link rel="stylesheet" href="/static/style.css?v=topbar-capsules-2">
-    <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='6' fill='%230284c7'/><path d='M16 6 L26 11 L26 19 C26 24 16 28 16 28 C16 28 6 24 6 19 L6 11 Z' fill='none' stroke='white' stroke-width='2.2' stroke-linejoin='round'/><path d='M16 11 L16 23 M12 16 L20 16' stroke='white' stroke-width='2' stroke-linecap='round'/></svg>">
-    <script src="/static/ui.js?v=topbar-capsules-2"></script>
+    <link rel="stylesheet" href="/static/style.css?v=fluent-1">
+    <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='7' fill='%235B5FC7'/><path d='M16 7 25 11v6.5c0 5.2-4 8.4-9 10.5-5-2.1-9-5.3-9-10.5V11z' fill='none' stroke='white' stroke-width='2.2' stroke-linejoin='round'/><path d='m12 17 3 3 5-6' fill='none' stroke='white' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'/></svg>">
+    <script src="/static/ui.js?v=fluent-1"></script>
     {% block head_extra %}{% endblock %}
 </head>
 <body data-page="{{ active | default('') }}" data-bdt-per-usd="{{ bdt_per_usd | default('120') }}">
 
-{# Enterprise Anchored Top Command Bar (Fixed Edge-to-Edge 56px) #}
-<header class="topbar">
-    <div class="topbar-left">
-        <a class="brand" href="/" title="AgentIAM Autonomous Identity &amp; Governance Control Plane">
-            <span class="brand-glyph" aria-hidden="true">
-                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
-                    <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>
-                    <circle cx="12" cy="11" r="3"/>
-                </svg>
-            </span>
-            <div class="brand-text">
-                <span class="brand-title">AgentIAM</span>
-                <span class="brand-sub">CONTROL PLANE</span>
-            </div>
-        </a>
-        <div class="topbar-divider" aria-hidden="true"></div>
-        <div class="env-pill" title="Operational Environment">
-            <span class="env-dot"></span>
-            <span>DEMO SESSION</span>
-        </div>
-    </div>
+{% macro icon(name, cls="") -%}
+<svg class="icon {{ cls }}" aria-hidden="true"><use href="/static/icons.svg#i-{{ name }}"/></svg>
+{%- endmacro %}
 
-    <nav class="nav">
-        {% set items = [
-            ('/',              'overview',      'Overview'),
-            ('/run',           'run',           'Run Task'),
-            ('/identity-tree', 'identity-tree', 'Identity Tree'),
-            ('/decisions',     'decisions',     'Decisions'),
-            ('/budgets',       'budgets',       'Budgets'),
-            ('/policy',        'policy',        'Policy'),
-            ('/escalations',   'escalations',   'Escalations'),
-            ('/custody',       'custody',       'Custody'),
-        ] %}
-        {% for href, key, label in items %}
-        <a href="{{ href }}" class="nav-tab{% if active == key %} active{% endif %}"{% if active == key %} aria-current="page"{% endif %}>
-            {{ label }}
-        </a>
-        {% endfor %}
-    </nav>
+<header class="titlebar">
+    <a class="appmark" href="/" title="AgentIAM home">
+        <span class="logo"><span>{{ icon("shield-checkmark-f") }}</span></span>
+        <span class="name">AgentIAM</span>
+        <span class="org">demo-org</span>
+        <span class="tag">Demo</span>
+    </a>
 
-    <div class="topbar-right">
-        {# Real-time Ledger Invariant Heartbeat #}
-        <div class="heartbeat-badge" id="hud-status" title="Cryptographic Balance Invariant &amp; Monotonic Hash Chain Verified">
-            <span class="heartbeat-dot"></span>
-            <span class="heartbeat-text">INVARIANTS: OK</span>
-        </div>
+    <button type="button" class="searchbox" id="open-palette" aria-label="Search pages and records (Ctrl+K)">
+        {{ icon("search", "sm") }}
+        <span class="hint">Search pages, tasks and agents</span>
+        <kbd>Ctrl K</kbd>
+    </button>
 
-        {# Tenant Switcher #}
-        <div class="tenant-selector" title="Active Organization &amp; Authority Realm">
-            <span class="tenant-prefix">ORG:</span>
-            <span class="tenant-name mono">demo-org/main</span>
-        </div>
-
+    <div class="right">
         {% block nav_extra %}
         {% set _mode = request.app.state.login_mode if request else none %}
         {% set _sess = request.session if request and 'session' in request.scope else none %}
         {% if _sess and _sess.get('principal_id') %}
-        <div class="whoami-card" title="{{ _sess.get('principal_id') }}">
-            <span class="whoami-avatar">{{ (_sess.get('display_name') or _sess.get('principal_id'))[:1] | upper }}</span>
-            <div class="whoami-info">
-                <span class="whoami-name">{{ _sess.get('display_name') or _sess.get('principal_id') }}</span>
-                {% if _sess.get('demo_login') %}<span class="whoami-tag">Demo</span>{% endif %}
-            </div>
-            <a class="whoami-logout" href="/auth/logout" title="Sign out">Sign out</a>
-        </div>
+        {% set _name = _sess.get('display_name') or _sess.get('principal_id') %}
+        <span class="me" title="{{ _sess.get('principal_id') }}">
+            <span class="avatar" style="--avatar: {{ _name | avatar_colour }}">{{ _name[:1] | upper }}{{ (_name.split(' ')[1][:1] if ' ' in _name else '') | upper }}</span>
+            <span class="who"><span class="n">{{ _name }}</span><span class="s">{% if _sess.get('demo_login') %}Demo approver{% else %}Signed in{% endif %}</span></span>
+        </span>
+        <a class="btn subtle icon-only" href="/auth/logout" title="Sign out" aria-label="Sign out">{{ icon("sign-out") }}<span hidden>Sign out</span></a>
         {% elif _mode %}
-        <a class="btn-auth" href="/auth/login?next={{ request.url.path }}">Sign in</a>
+        <a class="btn" href="/auth/login?next={{ request.url.path }}">{{ icon("person", "sm") }} Sign in</a>
         {% else %}
-        <div class="user-pill" title="In-Memory Demonstration Authority">
-            <span class="mono">demo-admin</span>
-        </div>
-        <span class="dim user-pill" title="Neither OIDC nor demo sign-in is configured, so approving an escalation will answer 401">login not configured</span>
+        <span class="me"><span class="avatar">DA</span><span class="who"><span class="n">demo-admin</span><span class="s">login not configured</span></span></span>
         {% endif %}
         {% endblock %}
     </div>
 </header>
 
+<nav class="rail" aria-label="Main">
+    {% set items = [
+        ('/',              'overview',      'Home',        'home'),
+        ('/run',           'run',           'Run',         'play'),
+        ('/identity-tree', 'identity-tree', 'Tree',        'organization'),
+        ('/decisions',     'decisions',     'Decisions',   'task-list-ltr'),
+        ('/budgets',       'budgets',       'Budgets',     'wallet'),
+        ('/escalations',   'escalations',   'Approvals',   'approvals-app'),
+        ('/custody',       'custody',       'Custody',     'certificate'),
+        ('/policy',        'policy',        'Policy',      'document-bullet-list'),
+        ('/audit',         'audit',         'Audit',       'history'),
+    ] %}
+    {% for href, key, label, ico in items %}
+    <a href="{{ href }}"{% if active == key %} aria-current="page"{% endif %} title="{{ label }}">
+        {{ icon(ico, "off") }}{{ icon(ico ~ "-f", "on") }}
+        <span>{{ label }}</span>
+        {% if key == 'escalations' %}<span class="count" id="rail-escalations" hidden></span>{% endif %}
+    </a>
+    {% if key == 'run' %}<span class="sep" aria-hidden="true"></span>{% endif %}
+    {% endfor %}
+</nav>
+
 <main class="page{% block page_class %}{% endblock %}">
     {% block page_head %}
     <div class="page-head">
-        <div class="breadcrumb-trail">
-            <span class="breadcrumb-root">AgentIAM</span>
-            <span class="breadcrumb-sep">/</span>
-            <span class="breadcrumb-current">{% block page_title %}{% endblock %}</span>
+        <div class="titles">
+            <h1>{% block page_title %}{% endblock %}</h1>
+            <div class="sub">{% block page_sub %}{% endblock %}</div>
         </div>
-        <div class="sub">{% block page_sub %}{% endblock %}</div>
+        <div class="actions">{% block page_actions %}{% endblock %}</div>
     </div>
     {% endblock %}
 
-    {% block content %}{% endblock %}
+    {% block commandbar %}{% endblock %}
 
-    {# Stated once per page so a dollar figure is never mistaken for a live quote. #}
-    <p class="page-footnote dim">Dollar amounts are at a fixed display rate of
-        {{ bdt_per_usd | default('120') }} BDT = 1 USD. Every budget is held and enforced in BDT.</p>
+    {% block content %}{% endblock %}
 </main>
 
+<footer class="statusbar" aria-label="Status">
+    <span class="item" id="sb-ledger" title="Checked against the ledger every 15 seconds">
+        <svg class="icon st-unknown" aria-hidden="true"><use href="/static/icons.svg#i-info"/></svg>
+        <span>Checking the ledger…</span>
+    </span>
+    <span class="divider optional" aria-hidden="true"></span>
+    <span class="item optional" id="sb-pools"></span>
+    <span class="item push optional">Budgets are held in BDT · dollars at a fixed display rate of {{ bdt_per_usd | default('120') }} BDT = 1 USD</span>
+</footer>
+
+<div class="palette-backdrop" id="palette-backdrop"></div>
+<div class="palette" id="palette" role="dialog" aria-label="Search">
+    <input type="text" id="palette-input" placeholder="Search pages, commands, tasks and agents, or paste a task id" autocomplete="off" aria-label="Search">
+    <ul id="palette-list" role="listbox"></ul>
+</div>
+<div class="toasts" id="toasts" aria-live="polite"></div>
+
+<script>
+AgentIAM.shell({
+    pages: {{ items | map('list') | list | tojson }},
+});
+</script>
 {% block scripts %}{% endblock %}
 </body>
 </html>

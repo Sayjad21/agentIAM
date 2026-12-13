@@ -1,8 +1,8 @@
 {% extends "base.html" %}
 
-{% block title %}Escalation queue{% endblock %}
-{% block page_title %}Escalation queue{% endblock %}
-{% block page_sub %}Approving narrows scope or amount. It never widens them — the server refuses a widening even if this page were to ask for one (EC-A09).{% endblock %}
+{% block title %}Approvals{% endblock %}
+{% block page_title %}Approvals{% endblock %}
+{% block page_sub %}Requests an agent could not make on its own authority. Approving can narrow the scope or the amount, never widen them: the server refuses a widening even if this page asked for one (EC-A09).{% endblock %}
 
 {# Sign-in state is rendered by `base.html` for every page — this page argued for that
    in the comment that used to sit here, then overrode it anyway. #}
@@ -12,101 +12,105 @@
    allowlist server-side. Saying so up front turns a 401 or a 403 from a surprise into a
    thing the operator was already told — and the not-an-approver case is worth showing
    rather than hiding, because it is the allowlist doing its job. #}
-{% if not principal_id %}
-<p class="alert warn">Not signed in. The queue is readable by anyone who can reach the
-    console; approving and denying are not. <a href="/auth/login?next=/escalations">Sign in</a>
-    to act on these.</p>
-{% elif not is_approver %}
-<p class="alert warn">Signed in as <span class="mono">{{ display_name or principal_id }}</span>,
-    who is not on the approver allowlist &mdash; approving will be refused with 403 by the
-    server, not by this page. <a href="/auth/login?next=/escalations">Switch user</a>.</p>
-{% endif %}
 {% if error %}
 <p class="alert danger">{{ error }}</p>
+{% elif not principal_id %}
+<p class="alert warn">Not signed in. Anyone who can reach the console can read the queue;
+    only an approver can act on it. <a href="/auth/login?next=/escalations">Sign in</a>
+    to approve or deny.</p>
+{% elif not is_approver %}
+<p class="alert warn">Signed in as <span class="mono">{{ display_name or principal_id }}</span>,
+    who is not on the approver allowlist. The server, not this page, will refuse an approval
+    with 403. <a href="/auth/login?next=/escalations">Switch user</a>.</p>
 {% endif %}
 
-<div class="escalation-layout">
-    <!-- Left Rail: Queue Items -->
-    <aside class="escalation-rail">
-        <div class="rail-search">
-            <input type="text" id="escalation-filter" placeholder="Filter escalations..." oninput="filterQueue(this.value)">
+<div class="inbox">
+    <section class="card inbox-list" aria-label="Queue">
+        <div class="inbox-list-head">
+            <h2>Waiting <span class="count-pill{% if not pending %} zero{% endif %}">{{ pending | length }}</span></h2>
+            <label class="field-inline"{% if not pending %} hidden{% endif %}>
+                <svg class="icon sm" aria-hidden="true"><use href="/static/icons.svg#i-filter"/></svg>
+                <input type="text" id="escalation-filter" placeholder="Filter" aria-label="Filter the queue" oninput="filterQueue(this.value)">
+            </label>
         </div>
-        <div class="escalation-list" id="queue-list">
-            {% if pending %}
-                {% for e in pending %}
-                <div class="queue-card{% if loop.first %} active{% endif %}" onclick="selectQueueItem('{{ e.id }}')" id="queue-tab-{{ e.id }}">
-                    <div class="queue-card-head">
-                        <span class="status-pip amber"></span>
-                        <span class="queue-agent mono">{{ e.agent_id }}</span>
-                        <span class="badge escalate">PENDING</span>
-                    </div>
-                    <div class="queue-reason">{{ e.reason }}</div>
-                    <div class="queue-meta mono">req: {{ e.principal_id }} · cap: {{ e.requested_amount | bdt }}</div>
-                </div>
-                {% endfor %}
-            {% else %}
-                <div class="queue-card">
-                    <div class="queue-reason muted">Queue is empty</div>
-                </div>
-            {% endif %}
-        </div>
-    </aside>
-
-    <!-- Right Pane: Selected Item Details -->
-    <section class="escalation-detail">
-        {% if pending %}
+        <div class="escalation-list" id="queue-list" role="listbox" aria-label="Pending requests">
             {% for e in pending %}
-            <div class="queue-detail-view{% if not loop.first %} hidden{% endif %}" id="detail-{{ e.id }}">
-                <div class="detail-header-strip">
-                    <div class="detail-meta-group">
-                        <span class="detail-chip">Request ID: <strong class="mono">{{ e.id }}</strong></span>
-                        <span class="detail-chip">Task: <strong class="mono">{{ e.task_id }}</strong></span>
+            <button type="button" class="queue-card{% if loop.first %} active{% endif %}" role="option"
+                    aria-selected="{{ 'true' if loop.first else 'false' }}"
+                    onclick="selectQueueItem('{{ e.id }}')" id="queue-tab-{{ e.id }}">
+                <span class="queue-card-head">
+                    <span class="avatar-sq" aria-hidden="true">{{ e.agent_id[4:6] | upper if e.agent_id.startswith('agt-') else e.agent_id[:2] | upper }}</span>
+                    <span class="queue-agent">{{ e.agent_id }}</span>
+                    <span class="countdown when" data-expires="{{ e.expires_at }}"></span>
+                </span>
+                <span class="queue-amount">{{ e.requested_amount | bdt }}</span>
+                <span class="queue-reason">{{ e.reason }}</span>
+            </button>
+            {% endfor %}
+        </div>
+        {% if not pending %}
+        <div class="empty">
+            <svg class="icon xl" aria-hidden="true"><use href="/static/icons.svg#i-approvals-app"/></svg>
+            <span>Nothing waiting for approval.</span>
+        </div>
+        {% endif %}
+    </section>
+
+    <section class="card inbox-read" aria-label="Selected request">
+        {% for e in pending %}
+        <div class="queue-detail-view{% if not loop.first %} hidden{% endif %}" id="detail-{{ e.id }}">
+            <article class="approval" id="row-{{ e.id }}">
+                <header class="approval-head">
+                    <div class="who-line">
+                        <h2>{{ e.agent_id }}</h2>
+                        <span class="pill escalate">Waiting for approval</span>
                     </div>
-                    <div class="countdown-badge" title="Expires {{ e.expires_at }} — an unresolved escalation lapses">
-                        <span class="timer-icon">⏱</span>
-                        <span>Expires in <strong class="countdown" data-expires="{{ e.expires_at }}">…</strong></span>
+                    <span class="countdown-badge" title="Expires {{ e.expires_at }}: an unresolved escalation lapses and the request stays refused">
+                        <svg class="icon sm" aria-hidden="true"><use href="/static/icons.svg#i-history"/></svg>
+                        Expires in <strong class="countdown" data-expires="{{ e.expires_at }}">…</strong>
+                    </span>
+                </header>
+                <p class="asked dim">Asked on behalf of <span class="mono">{{ e.principal_id }}</span>
+                    · task <a class="mono" href="/identity-tree?task_id={{ e.task_id }}">{{ e.task_id[:8] }}</a></p>
+
+                <blockquote class="approval-reason">{{ e.reason }}</blockquote>
+
+                {# BC-07, spec 13 §6: the values an approval binds the elevated token to. #}
+                {% if e.pinned_args %}
+                <div class="approval-pins">
+                    <div class="pins-title">
+                        <svg class="icon sm" aria-hidden="true"><use href="/static/icons.svg#i-lock-closed"/></svg>
+                        Approving pins these values
                     </div>
+                    {% for label, value in e.pinned_args %}
+                    <div class="pin-row"><span class="mono dim">{{ label }}</span>
+                        <strong class="mono">{{ value }}</strong></div>
+                    {% endfor %}
+                    <p class="dim small">The elevated token is good for these values only; a
+                        payment to any other payee is refused
+                        (<span class="mono">PINNED_ARGUMENT_MISMATCH</span>).
+                        <a href="/identity-tree?task_id={{ e.task_id }}">See where it came from</a>.</p>
                 </div>
+                {% endif %}
 
-                <article class="approval" id="row-{{ e.id }}">
-                    <header class="approval-head">
-                        <span class="pill escalate">escalate</span>
-                        <span class="who">{{ e.agent_id }}</span>
-                        <span class="dim">requested by <span class="mono">{{ e.principal_id }}</span></span>
-                        <span class="when">expires {{ e.expires_at }}</span>
-                    </header>
-
-                    <div class="approval-reason">{{ e.reason }}</div>
-
-                    {# BC-07, spec 13 §6: the values an approval binds the elevated token to. #}
-                    {% if e.pinned_args %}
-                    <div class="approval-pins">
-                        <span class="label">Approving pins</span>
-                        {% for label, value in e.pinned_args %}
-                        <div class="pin-row"><span class="mono dim">{{ label }}</span>
-                            <strong class="mono">{{ value }}</strong></div>
-                        {% endfor %}
-                        <div class="dim small">The elevated token is good for these values
-                            only; a payment to any other payee is refused
-                            (<span class="mono">PINNED_ARGUMENT_MISMATCH</span>).
-                            <a href="/identity-tree?task_id={{ e.task_id }}">See where it came from</a>.</div>
-                    </div>
-                    {% endif %}
-
-                    <div class="approval-grant">
-                        <div>
-                            <span class="label">Grant scopes — uncheck to narrow</span>
-                            <div class="narrow-scopes" id="scopes-{{ e.id }}">
-                                {% for s in e.requested_scopes %}
-                                <label>
-                                    <input type="checkbox" value="{{ s }}" checked onchange="validateRow('{{ e.id }}')">
-                                    <span>{{ s }}</span>
-                                </label>
-                                {% endfor %}
-                            </div>
+                <div class="approval-grant">
+                    <fieldset>
+                        <legend>Scopes to grant</legend>
+                        <p class="hint">Clear one to narrow the grant.</p>
+                        <div class="narrow-scopes" id="scopes-{{ e.id }}">
+                            {% for s in e.requested_scopes %}
+                            <label class="check">
+                                <input type="checkbox" value="{{ s }}" checked onchange="validateRow('{{ e.id }}')">
+                                <span class="mono">{{ s }}</span>
+                            </label>
+                            {% endfor %}
                         </div>
-                        <div>
-                            <span class="label">Grant amount</span>
+                    </fieldset>
+                    <fieldset>
+                        <legend><label for="amount-{{ e.id }}">Amount to grant</label></legend>
+                        <p class="hint">Up to the {{ e.requested_amount | bdt }} requested.</p>
+                        <div class="money-field">
+                            <span class="prefix" aria-hidden="true">&#x09F3;</span>
                             <input
                                 type="number"
                                 class="narrow-amount"
@@ -119,35 +123,44 @@
                                 data-scopes="{{ e.requested_scopes | length }}"
                                 oninput="validateRow('{{ e.id }}')"
                             >
-                            <div class="narrow-cap">ceiling {{ e.requested_amount | bdt }} — above this the server returns 400</div>
                         </div>
-                    </div>
+                    </fieldset>
+                </div>
 
-                    <div class="delta">
-                        <div class="meter"><div class="seg-granted" id="delta-bar-{{ e.id }}" style="width:100%"></div></div>
-                        <span id="delta-text-{{ e.id }}">granting everything requested</span>
-                    </div>
+                <div class="delta">
+                    <div class="meter"><div class="seg-granted" id="delta-bar-{{ e.id }}" style="width:100%"></div></div>
+                    <span id="delta-text-{{ e.id }}">Granting everything requested</span>
+                </div>
 
-                    <div class="approval-actions">
-                        <button class="btn primary" id="approve-{{ e.id }}" onclick="approve('{{ e.id }}')">Approve narrowed grant</button>
-                        <button class="btn danger" onclick="toggleDeny('{{ e.id }}')">Deny…</button>
-                        <span class="spacer"></span>
-                        <span class="approval-msg" id="msg-{{ e.id }}"></span>
-                    </div>
+                <div class="approval-actions">
+                    <button class="btn primary" id="approve-{{ e.id }}" onclick="approve('{{ e.id }}')">
+                        <svg class="icon" aria-hidden="true"><use href="/static/icons.svg#i-checkmark-circle"/></svg>Approve this grant</button>
+                    <button class="btn danger" onclick="toggleDeny('{{ e.id }}')">
+                        <svg class="icon" aria-hidden="true"><use href="/static/icons.svg#i-dismiss-circle"/></svg>Deny…</button>
+                    <span class="approval-msg" id="msg-{{ e.id }}" role="status"></span>
+                </div>
 
-                    <div class="deny-box" id="deny-{{ e.id }}">
-                        <input type="text" id="deny-reason-{{ e.id }}" placeholder="Reason for denial — recorded in the ledger">
-                        <button class="btn danger" onclick="deny('{{ e.id }}')">Confirm denial</button>
-                        <button class="btn ghost" onclick="toggleDeny('{{ e.id }}')">Cancel</button>
-                    </div>
-                </article>
-            </div>
-            {% endfor %}
-        {% else %}
-            <div class="queue-detail-view">
-                <p class="muted">No pending escalations. The PEP opens one here when a request
-                    needs human approval; <span class="mono">make demo-seed</span> drives one.</p>
-            </div>
+                <div class="deny-box" id="deny-{{ e.id }}">
+                    <input type="text" id="deny-reason-{{ e.id }}" placeholder="Reason for the denial, recorded in the ledger" aria-label="Reason for the denial">
+                    <button class="btn danger" onclick="deny('{{ e.id }}')">Confirm denial</button>
+                    <button class="btn subtle" onclick="toggleDeny('{{ e.id }}')">Cancel</button>
+                </div>
+
+                <dl class="kv request-ids">
+                    <dt>Request</dt><dd>{{ e.id }}</dd>
+                    <dt>Task</dt><dd>{{ e.task_id }}</dd>
+                </dl>
+            </article>
+        </div>
+        {% endfor %}
+        {% if not pending %}
+        <div class="queue-detail-view empty-read">
+            <svg class="icon xl" aria-hidden="true"><use href="/static/icons.svg#i-shield-task"/></svg>
+            <h2>All clear</h2>
+            <p class="dim">When an agent asks for more than its token allows, the enforcement
+                point refuses the call and opens a request here for a person to decide.
+                <span class="mono">make demo-seed</span> drives one.</p>
+        </div>
         {% endif %}
     </section>
 </div>
@@ -157,8 +170,6 @@
 <script>
     // T-043: the acting approver comes from the session cookie (already attached by
     // the browser to same-origin fetch calls) — never from anything typed here.
-
-    const fmt = (n) => Number(n).toLocaleString(undefined, { maximumFractionDigits: 4 });
 
     // T-050: the approve button is disabled whenever a row's own inputs already
     // describe a widening — server-side `NarrowingWidensRequest` is still the real
@@ -182,13 +193,14 @@
         const bar = document.getElementById(`delta-bar-${id}`);
         const text = document.getElementById(`delta-text-${id}`);
         bar.style.width = (ratio * 100).toFixed(1) + "%";
+        bar.parentElement.classList.toggle("bad", invalid);
 
         if (checked === 0) {
-            text.textContent = "no scopes selected — an approval must grant at least one";
+            text.textContent = "No scopes selected: an approval must grant at least one";
         } else if (amount > requested) {
-            text.textContent = "above the requested ceiling — the server will refuse this";
+            text.textContent = "Above the amount requested: the server will refuse this";
         } else if (checked === requestedScopes && amount === requested) {
-            text.textContent = "granting everything requested";
+            text.textContent = "Granting everything requested";
         } else {
             const parts = [];
             if (checked !== requestedScopes) parts.push(`${checked} of ${requestedScopes} scopes`);
@@ -196,7 +208,14 @@
                 const cut = requested > 0 ? (100 - (amount / requested) * 100).toFixed(0) : 0;
                 parts.push(`${AgentIAM.bdt(amount)} of ${AgentIAM.bdt(requested)} (−${cut}%)`);
             }
-            text.innerHTML = "narrowed to <strong>" + parts.join("</strong>, <strong>") + "</strong>";
+            text.textContent = "";
+            text.append("Narrowed to ");
+            parts.forEach((p, i) => {
+                if (i) text.append(", ");
+                const b = document.createElement("strong");
+                b.textContent = p;
+                text.append(b);
+            });
         }
     }
 
@@ -214,13 +233,21 @@
         msg.className = "approval-msg" + (kind ? " " + kind : "");
     }
 
-    function resolve(id, text) {
+    function resolve(id, text, kind) {
         const card = document.getElementById(`row-${id}`);
         if (!card) return;
         card.classList.add("resolved");
         for (const el of card.querySelectorAll("button, input")) el.disabled = true;
         say(id, text, "ok");
-        setTimeout(() => card.remove(), 2200);
+        AgentIAM.toast(text, kind || "ok");
+        const tab = document.getElementById(`queue-tab-${id}`);
+        setTimeout(() => {
+            document.getElementById(`detail-${id}`)?.remove();
+            if (tab) tab.remove();
+            const next = document.querySelector(".queue-card");
+            if (next) selectQueueItem(next.id.replace("queue-tab-", ""));
+            else location.reload();
+        }, 1800);
     }
 
     function failed(id, res, body, verb) {
@@ -235,7 +262,7 @@
         const scopes = Array.from(document.querySelectorAll(`#scopes-${id} input:checked`))
             .map((box) => box.value);
         const amountInput = document.getElementById(`amount-${id}`);
-        say(id, "approving…");
+        say(id, "Approving…");
         const res = await fetch(`/v1/escalations/${id}/approve`, {
             method: "POST",
             headers: {"Content-Type": "application/json"},
@@ -246,14 +273,14 @@
         });
         const body = await res.json();
         if (!res.ok) { failed(id, res, body, "Approve"); return; }
-        resolve(id, "approved — elevated token minted for " + scopes.length
+        resolve(id, "Approved: elevated token minted for " + scopes.length
             + " scope" + (scopes.length === 1 ? "" : "s"));
     }
 
     async function deny(id) {
         const reason = document.getElementById(`deny-reason-${id}`).value.trim();
-        if (!reason) { say(id, "a denial needs a reason", "err"); return; }
-        say(id, "denying…");
+        if (!reason) { say(id, "A denial needs a reason", "err"); return; }
+        say(id, "Denying…");
         const res = await fetch(`/v1/escalations/${id}/deny`, {
             method: "POST",
             headers: {"Content-Type": "application/json"},
@@ -261,13 +288,16 @@
         });
         const body = await res.json();
         if (!res.ok) { failed(id, res, body, "Deny"); return; }
-        resolve(id, "denied");
+        resolve(id, "Denied", "warn");
     }
 
     function selectQueueItem(id) {
-        document.querySelectorAll('.queue-card').forEach(c => c.classList.remove('active'));
+        document.querySelectorAll('.queue-card').forEach(c => {
+            c.classList.remove('active');
+            c.setAttribute('aria-selected', 'false');
+        });
         const tab = document.getElementById(`queue-tab-${id}`);
-        if (tab) tab.classList.add('active');
+        if (tab) { tab.classList.add('active'); tab.setAttribute('aria-selected', 'true'); }
 
         document.querySelectorAll('.queue-detail-view').forEach(d => d.classList.add('hidden'));
         const detail = document.getElementById(`detail-${id}`);
@@ -277,8 +307,7 @@
     function filterQueue(q) {
         const term = (q || '').toLowerCase();
         document.querySelectorAll('.queue-card').forEach(card => {
-            const text = card.textContent.toLowerCase();
-            card.style.display = text.includes(term) ? '' : 'none';
+            card.hidden = !card.textContent.toLowerCase().includes(term);
         });
     }
 
@@ -287,9 +316,10 @@
     function tickCountdowns() {
         document.querySelectorAll('.countdown[data-expires]').forEach(el => {
             const left = Math.floor((Date.parse(el.dataset.expires) - Date.now()) / 1000);
-            if (!(left > 0)) { el.textContent = "expired"; return; }
+            if (!(left > 0)) { el.textContent = "expired"; el.classList.add("over"); return; }
             const h = Math.floor(left / 3600), m = Math.floor(left % 3600 / 60), s = left % 60;
-            el.textContent = (h ? h + "h " : "") + m + "m " + s + "s";
+            el.textContent = (h ? h + "h " : "") + m + "m " + (h ? "" : s + "s");
+            el.classList.toggle("soon", left < 300);
         });
     }
     tickCountdowns();

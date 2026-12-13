@@ -7,540 +7,29 @@
 {# Vendored rather than fetched from d3js.org — see the note in authoring.html. Without
    this the whole page is a blank SVG the moment the network is unavailable. #}
 <script src="/static/vendor/d3-7.min.js"></script>
-<style>
-    /* Tree Layout Canvas & Graph Workbench */
-    .tree-layout {
-        position: relative;
-        display: flex;
-        height: calc(100vh - var(--nav-height) - 130px);
-        min-height: 480px;
-        border: 1px solid var(--border);
-        border-radius: var(--radius);
-        box-shadow: var(--specular);
-        overflow: hidden;
-        background-color: var(--bg);
-        background-image: radial-gradient(circle at 1px 1px, var(--border-strong) 1px, transparent 0);
-        background-size: 24px 24px;
-        background-color: #FAFAFA;
-        background-image: radial-gradient(#CBD5E1 1.2px, transparent 1.2px);
-        background-size: 20px 20px;
-    }
-
-    #tree-container { flex: 1 1 auto; min-width: 0; }
-    #tree-container svg { display: block; width: 100%; height: 100%; cursor: grab; }
-    #tree-container svg:active { cursor: grabbing; }
-
-    /* Right Docked Detail Panel */
-    #side-panel {
-        position: absolute;
-        top: 0;
-        right: 0;
-        bottom: 0;
-        width: 440px;
-        max-width: 92%;
-        padding: 1.5rem;
-        overflow-y: auto;
-        background: var(--surface);
-        border-left: 1px solid var(--border);
-        box-shadow: -8px 0 24px rgba(0, 0, 0, 0.08);
-        color: var(--text);
-        transform: translateX(100%);
-        transition: transform 0.25s var(--ease);
-        z-index: 50;
-    }
-    #side-panel.open { transform: translateX(0); }
-
-    .close-btn {
-        position: absolute;
-        top: 1rem;
-        right: 1rem;
-        width: 28px;
-        height: 28px;
-        display: grid;
-        place-items: center;
-        padding: 0;
-        border-radius: var(--radius-xs);
-        font-size: 1.15rem;
-        line-height: 1;
-        background: var(--surface-subtle);
-        border: 1px solid var(--border);
-        color: var(--text-3);
-        cursor: pointer;
-        transition: background 0.15s var(--ease), color 0.15s var(--ease);
-    }
-    .close-btn:hover { background: var(--surface-hover); color: var(--text); }
-
-    #panel-agent-id {
-        margin: 0 0 0.85rem;
-        padding-right: 2rem;
-    }
-
-    .status-badge {
-        display: inline-block;
-        padding: 0.18rem 0.6rem;
-        margin-bottom: 1.2rem;
-        border-radius: var(--radius-xs);
-        font-family: var(--font-mono);
-        font-size: 0.72rem;
-        font-weight: 700;
-        letter-spacing: 0.04em;
-        text-transform: uppercase;
-    }
-    .status-active { background: var(--allow-soft); color: var(--allow-text); border: 1px solid var(--allow-line); }
-    .status-revoked { background: var(--neutral-soft); color: var(--neutral-text); border: 1px solid var(--neutral-line); }
-    .status-escalated { background: var(--escalate-soft); color: var(--escalate-text); border: 1px solid var(--escalate-line); }
-    .status-breached { background: var(--deny-soft); color: var(--deny-text); border: 1px solid var(--deny-line); }
-
-    .panel-revoke { margin: 0.9rem 0 0.4rem; padding: 0.75rem; border: 1px solid var(--deny-line); border-radius: 8px; background: var(--deny-soft); }
-    .panel-revoke p { margin: 0 0 0.5rem; font-size: 0.85rem; }
-    .panel-revoke input { width: 100%; margin-bottom: 0.5rem; }
-    .panel-revoke button { width: 100%; background: var(--deny); border-color: var(--deny); color: #fff; font-weight: 600; }
-    .panel-revoke button:disabled { opacity: 0.55; cursor: not-allowed; }
-    .panel-revoke .revoke-msg { margin-top: 0.5rem; font-size: 0.82rem; }
-    .panel-budget-box {
-        background: var(--surface-subtle);
-        border: 1px solid var(--border);
-        border-radius: var(--radius-xs);
-        padding: 0.75rem 0.95rem;
-        margin-bottom: 1.25rem;
-    }
-    .panel-budget-box .panel-budget-title {
-        font-size: 0.68rem;
-        font-weight: 700;
-        letter-spacing: 0.05em;
-        text-transform: uppercase;
-        color: var(--text-3);
-        margin-bottom: 0.55rem;
-    }
-    .panel-budget-row {
-        display: flex;
-        justify-content: space-between;
-        align-items: center;
-        padding: 0.28rem 0;
-        border-bottom: 1px solid var(--border);
-        color: var(--text-2);
-        font-size: 0.82rem;
-    }
-    .panel-budget-row:last-child { border-bottom: none; }
-    .panel-budget-row .mono {
-        font-weight: 600;
-        font-variant-numeric: tabular-nums;
-        color: var(--text);
-    }
-    .panel-budget-row .key { font-family: var(--font-mono); font-size: 0.78rem; color: var(--text-2); }
-    .panel-budget-row .val { font-family: var(--font-mono); font-weight: 650; color: var(--text); }
-
-    .authority-card {
-        background: var(--surface);
-        border: 1px solid var(--border);
-        border-radius: var(--radius-xs);
-        box-shadow: var(--specular);
-        overflow: hidden;
-    }
-
-    .panel-section-title {
-        margin: 1.25rem 0 0.75rem;
-        padding-bottom: 0.45rem;
-        border-bottom: 1px solid var(--border);
-        font-size: 0.85rem;
-        font-weight: 700;
-        color: var(--text);
-    }
-    .authority-card-header {
-        background: var(--surface-subtle);
-        border-bottom: 1px solid var(--border);
-        padding: 0.65rem 0.95rem;
-        font-size: 0.74rem;
-        font-weight: 700;
-        text-transform: uppercase;
-        letter-spacing: 0.05em;
-        color: var(--text-2);
-    }
-    .authority-card-body {
-        padding: 0.85rem 0.95rem;
-        display: flex;
-        flex-direction: column;
-        gap: 0.75rem;
-    }
-
-    .authority-principal {
-        display: flex;
-        flex-direction: column;
-        gap: 0.35rem;
-        padding: 0.75rem 0.95rem;
-        border: 1px solid var(--border);
-        border-radius: var(--radius-xs);
-        background: var(--surface-subtle);
-        font-size: 0.82rem;
-    }
-    .authority-principal-label {
-        font-size: 0.66rem;
-        font-weight: 700;
-        letter-spacing: 0.06em;
-        text-transform: uppercase;
-        color: var(--text-3);
-    }
-
-    .authority-spend {
-        background: var(--surface-subtle);
-        border: 1px solid var(--border);
-        border-radius: var(--radius-xs);
-        padding: 0.75rem 0.95rem;
-    }
-    .authority-spend-head {
-        display: flex;
-        justify-content: space-between;
-        align-items: baseline;
-        font-size: 0.82rem;
-        margin-bottom: 0.4rem;
-        color: var(--text);
-    }
-    .authority-spend-head strong { font-weight: 700; }
-    .authority-spend-head .dim { color: var(--text-3); font-size: 0.74rem; }
-    .authority-bar {
-        height: 6px;
-        border-radius: var(--radius-xs);
-        background: var(--surface);
-        border: 1px solid var(--border);
-        overflow: hidden;
-    }
-    .authority-bar > span {
-        display: block;
-        height: 100%;
-        background: var(--brand);
-        border-radius: var(--radius-xs);
-    }
-
-    .authority-grid {
-        display: grid;
-        grid-template-columns: max-content 1fr;
-        gap: 0.4rem 0.85rem;
-        padding: 0.75rem 0.95rem;
-        background: var(--surface-subtle);
-        border: 1px solid var(--border);
-        border-radius: var(--radius-xs);
-        font-size: 0.82rem;
-        margin: 0;
-    }
-    .authority-grid dt {
-        color: var(--text-3);
-        text-transform: uppercase;
-        font-size: 0.66rem;
-        font-weight: 700;
-        letter-spacing: 0.05em;
-        align-self: center;
-    }
-    .authority-grid dd {
-        margin: 0;
-        font-weight: 600;
-        color: var(--text);
-        word-break: break-word;
-    }
-    .authority-grid dd code {
-        display: inline-block;
-        padding: 0.1rem 0.35rem;
-        background: var(--surface);
-        border: 1px solid var(--border);
-        color: var(--brand);
-        border-radius: var(--radius-xs);
-        font-size: 0.74rem;
-    }
-
-    .authority-chain-line {
-        margin: 0.5rem 0 0.75rem;
-        line-height: 1.7;
-        font-size: 0.82rem;
-    }
-    .authority-chain-line .chain-hop { white-space: nowrap; }
-    .authority-chain-line .chain-hop-binding strong {
-        color: var(--escalate-text);
-        border-bottom: 2px solid var(--escalate);
-    }
-    .authority-note {
-        font-size: 0.74rem;
-        color: var(--text-3);
-        line-height: 1.45;
-        margin: 0;
-    }
-
-    .chain-details {
-        margin-top: 1rem;
-        border-top: 1px solid var(--border);
-        padding-top: 0.85rem;
-    }
-    .chain-details summary {
-        cursor: pointer;
-        font-size: 0.72rem;
-        font-weight: 700;
-        color: var(--text-3);
-        text-transform: uppercase;
-        letter-spacing: 0.05em;
-        margin-bottom: 0.65rem;
-    }
-    .chain-details summary:hover { color: var(--text); }
-
-    .caveat-block {
-        margin-bottom: 0.75rem;
-        background: var(--surface-subtle);
-        border: 1px solid var(--border);
-        border-radius: var(--radius-xs);
-        padding: 0.65rem 0.85rem;
-    }
-    .caveat-block .label {
-        font-size: 0.66rem;
-        font-weight: 700;
-        text-transform: uppercase;
-        letter-spacing: 0.05em;
-        color: var(--text-3);
-        margin-bottom: 0.35rem;
-    }
-    .caveat-block pre {
-        margin: 0;
-        white-space: pre-wrap;
-        word-break: break-word;
-        background: var(--surface);
-        border: 1px solid var(--border);
-        border-radius: var(--radius-xs);
-        padding: 0.55rem 0.75rem;
-        font-family: var(--font-mono);
-        font-size: 0.74rem;
-        color: var(--text);
-        line-height: 1.5;
-    }
-
-    /* --- D3 Node Graph Marks --- */
-    .node { cursor: pointer; }
-    .node circle {
-        fill: #FFFFFF;
-        stroke: var(--brand); /* #0284C7 */
-        stroke-width: 2.2px;
-        transition: stroke 0.2s var(--ease), fill 0.2s var(--ease);
-    }
-    .node:hover circle { fill: var(--brand-soft); stroke: var(--brand-hover); }
-    .node.escalated circle { stroke: var(--escalate); fill: var(--escalate-soft); }
-    .node.revoked circle { stroke: var(--neutral); fill: #FFFFFF; }
-    .node.breached circle { stroke: var(--deny); fill: var(--deny-soft); }
-
-    .node text {
-        fill: var(--text);
-        font-family: var(--font-mono);
-        font-size: 11px;
-        font-weight: 600;
-        pointer-events: none;
-    }
-
-    .node text.subtitle {
-        fill: var(--text-3);
-        font-family: var(--font-sans);
-        font-size: 9.5px;
-        font-weight: 700;
-        text-transform: uppercase;
-        letter-spacing: 0.06em;
-    }
-    .node.escalated text.subtitle { fill: var(--escalate-text); }
-    .node.revoked text.subtitle { fill: var(--neutral-text); }
-    .node.breached text.subtitle { fill: var(--deny-text); }
-
-    .link { fill: none !important; stroke: #94A3B8; stroke-width: 1.5px; }
-
-    /* Operational Pulse Rings */
-    @keyframes pulse {
-        0%   { r: 15; opacity: 0.6; }
-        70%  { r: 24; opacity: 0; }
-        100% { r: 24; opacity: 0; }
-    }
-    .pulse-ring { fill: none; stroke: transparent; stroke-width: 2px; }
-    .node.escalated .pulse-ring { animation: pulse 1.8s ease-out infinite; stroke: var(--escalate); }
-    .node.revoked .pulse-ring { animation: pulse 1.8s ease-out infinite; stroke: var(--neutral); }
-    .node.breached .pulse-ring { animation: pulse 1.8s ease-out infinite; stroke: var(--deny); }
-
-    .budget-bar-bg { fill: #E2E8F0; rx: 2; }
-    .budget-bar-fg { fill: var(--brand); rx: 2; }
-
-    /* BC-04, spec 11: the worst case if a node is hijacked. Red only where money can move:
-       a reader worth nothing reads green, which is the point of showing it at all. */
-    .node text.exposure-tag {
-        font-family: var(--font-mono);
-        font-size: 10px;
-        font-weight: 700;
-    }
-    .node text.exposure-tag.risk { fill: var(--deny-text); }
-    .node text.exposure-tag.safe { fill: var(--allow-text); }
-    .node.hijacked circle { stroke: var(--deny); fill: var(--deny-soft); stroke-width: 3px; }
-    .node.hijacked .pulse-ring { animation: pulse 1.2s ease-out infinite; stroke: var(--deny); }
-    /* BC-07, spec 13 §8: where a sink value came from. Orange is the taint colour and
-       nothing else on this page uses it: amber is escalation, red is money at risk. */
-    .node circle.taint-ring { fill: none; stroke: #EA580C; stroke-width: 2.6px; opacity: 0; }
-    .node.taint-exposed circle.taint-ring { opacity: 1; }
-    .node.taint-flow > circle:nth-of-type(2) { fill: #FFEDD5; stroke: #EA580C; }
-    .taint-link { fill: none; stroke: #EA580C; stroke-width: 2.4px; stroke-dasharray: 6 4;
-                  animation: march 0.9s linear infinite; }
-    .taint-label { font-size: 10.5px; font-weight: 700; fill: #9A3412;
-                   paint-order: stroke; stroke: #FFFFFF; stroke-width: 4px; }
-    .taint-strip { border-left: 4px solid #EA580C; background: #FFF7ED; color: #7C2D12;
-                   padding: 0.6rem 0.9rem; border-radius: 6px; margin: 0 0 0.75rem;
-                   font-size: 0.88rem; display: grid; gap: 0.25rem; }
-    .taint-strip .mono { font-family: var(--font-mono); }
-    .attack-link { fill: none; stroke-width: 2.4px; }
-    .attack-link.money { stroke: var(--deny); stroke-dasharray: 7 5; animation: march 0.9s linear infinite; }
-    .attack-link.inert { stroke: var(--neutral-line); stroke-dasharray: 3 4; }
-    @keyframes march { to { stroke-dashoffset: -24; } }
-    .attack-node rect { stroke-width: 2px; rx: 6; }
-    .attack-node.money rect { fill: var(--deny-soft); stroke: var(--deny); }
-    .attack-node.inert rect { fill: #FFFFFF; stroke: var(--neutral-line); }
-    .attack-node text {
-        font-family: var(--font-mono);
-        font-size: 10.5px;
-        font-weight: 600;
-        fill: var(--text);
-    }
-    .attack-node text.attack-sub { font-size: 9.5px; font-weight: 700; }
-    .attack-node.money text.attack-sub { fill: var(--deny-text); }
-    .attack-node.inert text.attack-sub { fill: var(--text-3); }
-
-    .exposure-strip {
-        display: flex;
-        flex-wrap: wrap;
-        align-items: center;
-        gap: 0.5rem 1rem;
-        margin: 0 0 0.6rem;
-        padding: 0.6rem 0.9rem;
-        border: 1px solid var(--deny-line);
-        border-radius: var(--radius);
-        background: var(--deny-soft);
-        font-size: 0.82rem;
-        color: var(--text-2);
-    }
-    .exposure-strip strong { color: var(--deny-text); }
-    /* `display` above outranks the `hidden` attribute's UA style, so both strips rendered as
-       empty bars until they had something to say. */
-    .exposure-strip[hidden], .taint-strip[hidden] { display: none; }
-    .exposure-strip .pep-chip {
-        display: inline-flex;
-        align-items: center;
-        gap: 0.4rem;
-        padding: 0.2rem 0.5rem;
-        border: 1px solid var(--deny-line);
-        border-radius: 999px;
-        background: #FFFFFF;
-        font-family: var(--font-mono);
-        font-size: 0.76rem;
-    }
-    .exposure-box {
-        margin: 0.9rem 0;
-        padding: 0.8rem 0.9rem;
-        border: 1px solid var(--deny-line);
-        border-radius: var(--radius);
-        background: var(--deny-soft);
-    }
-    .exposure-box.safe { border-color: var(--allow-line); background: var(--allow-soft); }
-    .exposure-figure { font-size: 1.35rem; font-weight: 700; color: var(--deny-text); }
-    .exposure-box.safe .exposure-figure { color: var(--allow-text); }
-    .exposure-box p { margin: 0.35rem 0; font-size: 0.8rem; line-height: 1.45; }
-    .exposure-box ul { margin: 0.35rem 0 0.35rem 1rem; padding: 0; font-size: 0.78rem; }
-    .exposure-box details { font-size: 0.76rem; color: var(--text-3); }
-    .exposure-box .unbounded { color: var(--deny-text); font-weight: 700; }
-
-    /* Canvas Controls Overlay */
-    .canvas-controls-overlay {
-        position: absolute;
-        bottom: 1rem;
-        left: 1rem;
-        display: flex;
-        align-items: center;
-        gap: 0.75rem;
-        z-index: 30;
-        pointer-events: none;
-    }
-    .canvas-toolbar {
-        display: flex;
-        align-items: center;
-        background: var(--surface);
-        border: 1px solid var(--border-strong);
-        border-radius: var(--radius-sm);
-        box-shadow: var(--specular-raised);
-        overflow: hidden;
-        pointer-events: auto;
-    }
-    .canvas-btn {
-        width: 32px;
-        height: 32px;
-        display: grid;
-        place-items: center;
-        background: transparent;
-        border: none;
-        border-right: 1px solid var(--border);
-        border-radius: 0;
-        color: var(--text-2);
-        cursor: pointer;
-        padding: 0;
-        transition: background 0.15s var(--ease), color 0.15s var(--ease);
-    }
-    .canvas-btn:last-child { border-right: none; }
-    .canvas-btn:hover { background: var(--surface-subtle); color: var(--text); }
-    .canvas-btn:active { background: var(--surface-hover); }
-
-    .canvas-live-chip {
-        display: inline-flex;
-        align-items: center;
-        gap: 0.45rem;
-        padding: 0.35rem 0.75rem;
-        background: var(--surface);
-        border: 1px solid var(--border-strong);
-        border-radius: var(--radius-sm);
-        box-shadow: var(--specular);
-        font-family: var(--font-mono);
-        font-size: 0.76rem;
-        font-weight: 600;
-        color: var(--text-2);
-        pointer-events: auto;
-    }
-    .live-dot {
-        width: 7px;
-        height: 7px;
-        border-radius: 50%;
-        background: var(--allow);
-        box-shadow: 0 0 0 2px rgba(5, 150, 105, 0.25);
-    }
-
-    /* Task Selection Modal */
-    .task-prompt {
-        position: absolute;
-        inset: 0;
-        display: grid;
-        place-items: center;
-        background: rgba(15, 23, 42, 0.35);
-        z-index: 40;
-    }
-    .task-prompt .card {
-        width: min(440px, 90%);
-        background: var(--surface);
-        border: 1px solid var(--border-strong);
-        border-radius: var(--radius);
-        box-shadow: var(--specular-raised), 0 16px 36px rgba(0, 0, 0, 0.1);
-        padding: 1.75rem;
-    }
-    .task-prompt input { width: 100%; margin-bottom: 0.8rem; font-family: var(--font-mono); }
-</style>
 {% endblock %}
 
 {% block page_head %}
-<div class="page-head" style="display:flex; align-items:flex-start; gap:1rem; flex-wrap:wrap;">
-    <div>
+<div class="page-head tree-head">
+    <div class="titles">
         <h1>Identity tree</h1>
-        <div class="sub">
-            Every agent under this task, its remaining budget, and the token chain that
-            narrowed it. Click a node for its caveats.
+        <div class="sub" id="tree-sub">
+            Every agent working under one task, what each may still spend, and who narrowed it.
+            Select an agent to see its authority.
         </div>
     </div>
-    <div style="margin:0 0 0 auto; display:flex; gap:0.6rem; align-items:center;">
+    <div class="actions">
+        <label class="task-picker">
+            <span class="label">Task</span>
+            <select id="task-picker" aria-label="Task">
+                {% if not task_id %}<option value="">Choose a task…</option>{% endif %}
+            </select>
+        </label>
+        <span class="status-chip" id="connection-status"><span class="dot"></span><span>Connecting…</span></span>
         {% if task_id %}
         <button type="button" class="btn" id="exposure-toggle" aria-pressed="false"
                 onclick="toggleExposure()">If hijacked: show worst case</button>
         {% endif %}
-        <div class="status" id="connection-status">
-            <span class="dot"></span><span>Connecting…</span>
-        </div>
     </div>
 </div>
 {% endblock %}
@@ -550,81 +39,78 @@
 <div class="exposure-strip" id="exposure-strip" hidden></div>
 <div class="taint-strip" id="taint-strip" hidden></div>
 
-<div class="tree-layout">
-    <div id="tree-container">
-        <svg width="100%" height="100%"></svg>
-    </div>
-
-    <aside id="side-panel">
-        <button class="close-btn" onclick="closePanel()" aria-label="Close">&times;</button>
-        <h2 id="panel-agent-id" class="mono" style="margin-top:0; padding-right:2rem;">Agent</h2>
-        <div id="panel-status"></div>
-        <div id="panel-budget"></div>
-        <div id="panel-exposure"></div>
-        {# APICTA-04. Rendered only for a signed-in approver — the rule the API itself applies
-           — so nobody is offered a button that can only answer 403. #}
-        {% if revoker %}<div id="panel-revoke" class="panel-revoke" data-revoker="{{ revoker }}"></div>{% endif %}
-        <h3 class="panel-section-title" id="panel-section-title">Token chain &amp; caveats</h3>
-        <div id="panel-caveats">
-            <p class="muted">Loading block sources…</p>
+<div class="tree-shell" id="tree-shell">
+    <div class="tree-canvas">
+        <div id="tree-container">
+            <svg width="100%" height="100%" role="img" aria-label="Delegation tree"></svg>
         </div>
-    </aside>
 
-    {% if not task_id %}
-    <div class="task-prompt">
-        <div class="card">
-            <h2>Visualize a task</h2>
+        {% if not task_id %}
+        <div class="tree-empty">
+            <svg class="icon xl" aria-hidden="true"><use href="/static/icons.svg#i-organization"/></svg>
+            <h2>Choose a task to see its agents</h2>
             {# Pick, don't paste. A task id is a 36-character uuid; asking an operator to
                retype one mid-demo is how you end up staring at an empty canvas wondering
-               whether the tree is broken. The dropdown is every task this console started;
-               the text field stays for ids that came from the decisions or audit pages. #}
-            {% if known_tasks %}
-            <p class="dim" style="margin-top:-0.35rem; margin-bottom:1.1rem;">
-                Pick a task this console started, or paste an id from the decisions or audit pages.
+               whether the tree is broken. The list is every task this console started and
+               every task with a decision on record; the text field stays for anything else. #}
+            <ul class="task-list" id="task-list">
+                {% for t in known_tasks %}
+                <li><a href="/identity-tree?task_id={{ t.task_id }}"><b>{{ t.description }}</b><span>ceiling {{ t.budget }}</span></a></li>
+                {% endfor %}
+            </ul>
+            <p class="dim" id="task-list-empty"{% if known_tasks %} hidden{% endif %}>
+                No tasks started yet. <a href="/run">Start one</a> and it will appear here,
+                or paste an id from the decisions or audit pages.
             </p>
-            <form action="/identity-tree" method="GET" style="margin-bottom:1rem;">
-                <select name="task_id">
-                    {% for t in known_tasks %}
-                    <option value="{{ t.task_id }}">{{ t.description }} &middot; ceiling {{ t.budget }}</option>
-                    {% endfor %}
-                </select>
-                <button type="submit" class="btn primary">View tree</button>
-            </form>
-            {% else %}
-            <p class="dim" style="margin-top:-0.35rem; margin-bottom:1.1rem;">
-                No tasks started yet — <a href="/run">start one</a> and it will appear here.
-                Or paste an id from the decisions or audit pages.
-            </p>
-            {% endif %}
-            <form action="/identity-tree" method="GET">
-                <input type="text" name="task_id" placeholder="00000000-0000-0000-0000-000000000000" required>
-                <button type="submit" class="btn">View by id</button>
+            <form action="/identity-tree" method="GET" class="paste-id">
+                <input type="text" name="task_id" placeholder="Paste a task id" aria-label="Task id" required
+                       pattern="[0-9a-fA-F-]{36}">
+                <button type="submit" class="btn">Open</button>
             </form>
         </div>
-    </div>
-    {% endif %}
+        {% endif %}
 
-    <!-- Floating Mini-Toolbar & Live Status Chip -->
-    <div class="canvas-controls-overlay">
-        <div class="canvas-toolbar">
-            <button type="button" class="canvas-btn" onclick="zoomIn()" title="Zoom In">
-                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><line x1="12" y1="5" x2="12" y2="19"></line><line x1="5" y1="12" x2="19" y2="12"></line></svg>
-            </button>
-            <button type="button" class="canvas-btn" onclick="zoomOut()" title="Zoom Out">
-                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><line x1="5" y1="12" x2="19" y2="12"></line></svg>
-            </button>
-            <button type="button" class="canvas-btn" onclick="resetZoom()" title="Reset View">
-                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"></path><path d="M3 3v5h5"></path></svg>
-            </button>
+        <div class="tree-legend" aria-label="Legend">
+            <span><i class="key principal"></i>Principal</span>
+            <span><i class="key agent"></i>Agent</span>
+            <span><i class="key escalated"></i>Waiting for approval</span>
+            <span><i class="key revoked"></i>Revoked</span>
+            <span><i class="key taint"></i>Value from an untrusted read</span>
         </div>
-        <div class="canvas-live-chip">
-            <span class="live-dot pulse"></span>
-            <span>Graph Live &middot; <span id="agent-count-label">8 Sub-agents Tracked</span></span>
+
+        <div class="tree-tools" role="toolbar" aria-label="View">
+            <button type="button" class="btn subtle icon-only" onclick="zoomIn()" title="Zoom in" aria-label="Zoom in">
+                <svg class="icon" aria-hidden="true"><use href="/static/icons.svg#i-zoom-in"/></svg></button>
+            <button type="button" class="btn subtle icon-only" onclick="zoomOut()" title="Zoom out" aria-label="Zoom out">
+                <svg class="icon" aria-hidden="true"><use href="/static/icons.svg#i-zoom-out"/></svg></button>
+            <span class="sep" aria-hidden="true"></span>
+            <button type="button" class="btn subtle icon-only" onclick="resetZoom()" title="Fit to window" aria-label="Fit to window">
+                <svg class="icon" aria-hidden="true"><use href="/static/icons.svg#i-arrow-maximize"/></svg></button>
         </div>
     </div>
+
+    <aside id="side-panel" aria-label="Agent details">
+        <div class="pane-head">
+            <h2 id="panel-agent-id">Agent</h2>
+            <button type="button" class="btn subtle icon-only close-btn" onclick="closePanel()" aria-label="Close" title="Close">
+                <svg class="icon" aria-hidden="true"><use href="/static/icons.svg#i-dismiss"/></svg></button>
+        </div>
+        <div class="pane-body">
+            <div id="panel-status"></div>
+            <div id="panel-budget"></div>
+            <div id="panel-exposure"></div>
+            {# APICTA-04. Rendered only for a signed-in approver — the rule the API itself applies
+               — so nobody is offered a button that can only answer 403. #}
+            {% if revoker %}<div id="panel-revoke" class="panel-revoke" data-revoker="{{ revoker }}"></div>{% endif %}
+            <h3 class="panel-section-title" id="panel-section-title">Authority</h3>
+            <div id="panel-caveats">
+                <p class="dim">Loading block sources…</p>
+            </div>
+        </div>
+    </aside>
 </div>
-<div class="dim" style="margin-top:0.6rem;">
-    Task <span class="mono">{{ task_id or 'not set' }}</span> · scroll to zoom, drag to pan
+<div class="tree-foot dim">
+    {% if task_id %}Task <span class="mono">{{ task_id }}</span> · {% endif %}scroll to zoom, drag to pan, select an agent for its authority
 </div>
 {% endblock %}
 
@@ -634,38 +120,92 @@
     // which is truthy, so the page opened an EventSource against /v1/tree/None/stream
     // and reported "Disconnected" on a page where nothing had been asked for yet.
     const taskId = "{{ task_id or '' }}";
+    const KNOWN_TASKS = {{ known_tasks | tojson }};
 
     let nodesData = [];
 
-    // D3 setup
-    const container = document.getElementById('tree-container');
-    const width = container ? container.clientWidth : 800;
-    const height = container ? container.clientHeight : 600;
-    let g;
-    const d3Zoom = d3.zoom().on("zoom", (event) => {
-        if (g) g.attr("transform", event.transform);
-    });
-    const svg = d3.select("#tree-container svg")
-        .call(d3.zoom().on("zoom", (event) => {
-            if (g) g.attr("transform", event.transform);
-        }))
-        .call(d3Zoom)
-        .append("g")
-        .attr("transform", "translate(50, 0)");
+    // Text that reaches innerHTML. Agent ids, reasons and Datalog are free text.
+    function esc(value) {
+        return String(value === null || value === undefined ? "" : value)
+            .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
+            .replace(/"/g, "&quot;").replace(/'/g, "&#39;");
+    }
 
-    g = svg.append("g").attr("transform", `translate(50, ${height / 2})`);
+    // --- the task picker ------------------------------------------------------------
+    //
+    // Tasks this console started (with their description), then tasks that only exist in
+    // the audit record — the seeded demo task, or one started by a script. Opening the tree
+    // with no task picks the newest, because a demo should not open on an empty canvas.
+    async function loadTasks() {
+        const picker = document.getElementById('task-picker');
+        const seen = new Map();
+        KNOWN_TASKS.forEach(t => seen.set(t.task_id, { label: t.description + " · ceiling " + t.budget, at: t.created_at }));
+        try {
+            const resp = await fetch('/v1/audit/search?limit=200', { cache: 'no-store' });
+            if (resp.ok) {
+                const body = await resp.json();
+                for (const r of body.results || []) {
+                    if (!r.task_id || seen.has(r.task_id)) continue;
+                    seen.set(r.task_id, { label: "Task " + r.task_id.slice(0, 8) + " · last activity "
+                        + new Date(r.timestamp).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }), at: r.timestamp });
+                }
+            }
+        } catch (e) { /* the picker still offers what the server knew */ }
+        if (taskId && !seen.has(taskId)) seen.set(taskId, { label: "Task " + taskId.slice(0, 8), at: "" });
+
+        if (!taskId && seen.size) {
+            location.replace('/identity-tree?task_id=' + encodeURIComponent(seen.keys().next().value));
+            return;
+        }
+        for (const [id, t] of seen) {
+            const opt = document.createElement('option');
+            opt.value = id;
+            opt.textContent = t.label;
+            if (id === taskId) opt.selected = true;
+            picker.appendChild(opt);
+        }
+        picker.addEventListener('change', () => {
+            if (picker.value) location.href = '/identity-tree?task_id=' + encodeURIComponent(picker.value);
+        });
+    }
+    loadTasks();
+
+    // --- the canvas -----------------------------------------------------------------
+    const NODE_W = 212, NODE_H = 68;
+    const container = document.getElementById('tree-container');
+    const svgRoot = d3.select("#tree-container svg");
+    const d3Zoom = d3.zoom().scaleExtent([0.25, 2.5]).on("zoom", (event) => {
+        g.attr("transform", event.transform);
+    });
+    svgRoot.call(d3Zoom).on("dblclick.zoom", null);
+    const g = svgRoot.append("g");
+    let fitted = false;
+
+    // Fit the whole tree, overlays included, into the canvas: never above 110%, so a
+    // three-node tree is not blown up to poster size.
+    function fitView(duration) {
+        const box = g.node().getBBox();
+        const w = container.clientWidth, h = container.clientHeight;
+        if (!box.width || !w || !h) return;
+        const pad = 56;
+        const k = Math.max(0.3, Math.min(1.1, (w - pad * 2) / box.width, (h - pad * 2 - 40) / box.height));
+        const t = d3.zoomIdentity
+            .translate(w / 2 - (box.x + box.width / 2) * k, (h - 40) / 2 - (box.y + box.height / 2) * k)
+            .scale(k);
+        (duration ? svgRoot.transition().duration(duration) : svgRoot).call(d3Zoom.transform, t);
+    }
 
     window.zoomIn = function() {
-        d3.select("#tree-container svg").transition().duration(280).call(d3Zoom.scaleBy, 1.35);
+        svgRoot.transition().duration(220).call(d3Zoom.scaleBy, 1.25);
     };
     window.zoomOut = function() {
-        d3.select("#tree-container svg").transition().duration(280).call(d3Zoom.scaleBy, 0.74);
+        svgRoot.transition().duration(220).call(d3Zoom.scaleBy, 0.8);
     };
-    window.resetZoom = function() {
-        d3.select("#tree-container svg").transition().duration(320).call(d3Zoom.transform, d3.zoomIdentity.translate(50, height / 2));
-    };
+    window.resetZoom = function() { fitView(320); };
+    window.addEventListener('resize', () => { if (fitted) fitView(0); });
 
-    const treeLayout = d3.tree().nodeSize([80, 250]);
+    const treeLayout = d3.tree().nodeSize([NODE_H + 18, NODE_W + 72])
+        .separation((a, b) => a.parent === b.parent ? 1 : 1.2);
 
     // A tree that cannot be drawn must say so on the page. The failure this exists for
     // left a blank canvas under a "Connected" indicator, which reads as "no agents yet"
@@ -683,8 +223,9 @@
     function setStatus(text, cls) {
         const el = document.getElementById('connection-status');
         el.innerHTML = '';
+        el.className = 'status-chip' + (cls ? ' ' + cls : '');
         const dot = document.createElement('span');
-        dot.className = 'dot' + (cls ? ' ' + cls : '');
+        dot.className = 'dot';
         const label = document.createElement('span');
         label.textContent = text;
         el.append(dot, label);
@@ -700,15 +241,11 @@
     // the invention on the display side, where it is a rendering choice rather than an
     // identity assertion. TODO item 18.
 
-    // Labels are centred on the node, so a long one grows in both directions and runs off
-    // the canvas. Measured: a Keycloak subject (`kc:` plus a UUID, 39 chars) rendered 252px
-    // wide against ~91px for `agt-doc-reader`, and its left edge landed at x = -4 — clipped.
-    // Both `agent_id` and `principal_id` are free text up to 128 characters (spec 01 §6.1),
-    // so this was reachable for an agent name too and not only for the principal.
-    //
-    // The full value is never lost: it stays in the `<title>` tooltip and in the detail
-    // panel, which is where someone reads an identifier they mean to copy.
-    const MAX_LABEL_CHARS = 20;
+    // Labels sit inside a fixed-width card, so a long one is cut. Both `agent_id` and
+    // `principal_id` are free text up to 128 characters (spec 01 §6.1); a Keycloak subject
+    // is `kc:` plus a UUID. The full value is never lost: it stays in the `<title>` tooltip
+    // and in the details pane, which is where someone reads an identifier they mean to copy.
+    const MAX_LABEL_CHARS = 22;
 
     function shorten(text) {
         return text.length > MAX_LABEL_CHARS
@@ -716,28 +253,99 @@
             : text;
     }
 
+    function withUnseenAncestors(nodes) {
+        const have = new Set(nodes.filter(n => Array.isArray(n.block_ids)).map(n => n.block_ids[n.depth]));
+        const added = [];
+        nodes.forEach(n => {
+            if (!Array.isArray(n.block_ids)) return;
+            for (let k = 0; k < n.depth; k++) {
+                const id = n.block_ids[k];
+                if (!id || have.has(id)) continue;
+                have.add(id);
+                added.push({
+                    unseen: true,
+                    agent_id: k === 0 ? "agt-depth-0" : "agt-depth-" + k,
+                    depth: k,
+                    is_principal: k === 0,
+                    principal_id: n.principal_id,
+                    task_id: n.task_id,
+                    block_ids: n.block_ids.slice(0, k + 1),
+                    budget: [],
+                    scopes: [],
+                });
+            }
+        });
+        return added.length ? added.concat(nodes) : nodes;
+    }
+
     function nodeLabel(node) {
         return shorten(node.is_principal ? node.principal_id : node.agent_id);
     }
 
     function nodeSubtitle(node) {
-        if (node.revoked) return "REVOKED";
-        if (node.has_pending_escalation) return "ESCALATING";
-        if (node.is_principal) return "principal";
-        return node.role || "active";
+        if (node.unseen) return (node.is_principal ? "Principal" : "Agent") + " · made no calls";
+        if (node.revoked) return "Revoked";
+        if (node.has_pending_escalation) return "Waiting for approval";
+        const role = node.is_principal ? "Principal" : (node.role && node.role !== "unknown" ? node.role : "agent");
+        if (node.last_outcome === "deny") return role + " · last call refused";
+        return role;
     }
 
     function nodeTitle(node) {
+        if (node.unseen) return "Known from its descendants' token chains; it has made no call the PEP recorded, so its own caveats are not on record here.";
         return node.is_principal
             ? node.principal_id + " — the principal, acting directly. Audited as "
               + node.agent_id + "."
             : node.agent_id + (node.role ? " — " + node.role : "");
     }
 
+    function nodeClass(d) {
+        return "node"
+            + (d.data.is_principal ? " principal" : "")
+            + (d.data.revoked ? " revoked" : "")
+            + (d.data.has_pending_escalation ? " escalated" : "")
+            + (d.data.last_outcome === "deny" ? " refused" : "")
+            + (d.data.unseen ? " unseen" : "");
+    }
+
+    // The money dimension leads: a demo about money should, and the rest are in the pane.
+    function spendOf(node) {
+        const b = (node.budget || []).find(x => x.dimension === "spend_bdt") || (node.budget || [])[0];
+        if (!b) return null;
+        return { total: Number(b.total), available: Number(b.available) };
+    }
+
+    function compact(v) {
+        const n = Number(v);
+        if (n >= 1e6) return "৳" + (n / 1e6).toFixed(n % 1e6 ? 1 : 0) + "M";
+        if (n >= 1e4) return "৳" + Math.round(n / 1e3) + "k";
+        return "৳" + n.toLocaleString("en-US", { maximumFractionDigits: 0 });
+    }
+
+    function spendText(node) {
+        if (node.unseen) return "ceiling not on record";
+        const s = spendOf(node);
+        if (!s || s.total <= 0) return "moves no money";
+        return compact(s.available) + " left of " + compact(s.total);
+    }
+
+    function spendWidth(node, full) {
+        const s = spendOf(node);
+        if (!s || s.total <= 0) return 0;
+        return Math.max(0, Math.min(1, s.available / s.total)) * full;
+    }
+
+    const BAR_W = 64;
+
     function updateTree(data) {
         // The API returns flat nodes with a `depth` and the token's `block_ids`. A child's
         // block chain extends its parent's, so the parent is the depth-1 node whose
         // block_ids are a prefix of this one's — that is what stratify needs.
+        // The API builds nodes from audit records, so an ancestor that never called the
+        // PEP is absent: most often the root, when the principal only delegated. Every
+        // node still carries its token's whole block chain, so each missing ancestor is
+        // known exactly; draw it as a placeholder rather than refusing to draw the tree.
+        data = withUnseenAncestors(data);
         const rootNode = data.find(n => n.depth === 0);
         if (!rootNode) {
             showTreeError(
@@ -789,64 +397,66 @@
 
         const treeData = treeLayout(root);
 
-        // Links
+        // Links run from a card's right edge to its child's left edge. `linkHorizontal`'s
+        // accessors receive each *endpoint*; the tree is drawn left to right, so a node's
+        // layout `y` is its horizontal position and `x` its vertical one.
+        const linkPath = d3.linkHorizontal().x(d => d.y).y(d => d.x);
+        const edge = d => linkPath({
+            source: { x: d.source.x, y: d.source.y + NODE_W / 2 },
+            target: { x: d.target.x, y: d.target.y - NODE_W / 2 },
+        });
+
         const link = g.selectAll(".link")
             .data(treeData.links(), d => d.target.id);
 
-        // `linkHorizontal`'s `.x`/`.y` accessors receive each *endpoint*, not the link —
-        // the source and target are already extracted for them. The tree is drawn left to
-        // right, so a node's layout `y` is its horizontal position and `x` its vertical
-        // one, which is why they look swapped and are not.
-        const linkPath = d3.linkHorizontal().x(d => d.y).y(d => d.x);
-
         link.enter().insert("path", "g")
             .attr("class", "link")
-            .attr("fill", "none")
-            .attr("stroke", "#94A3B8")
-            .attr("stroke-width", "1.5px")
             // Collapsed at the parent, so the link grows outward as the child appears.
-            //
-            // This was `d3.linkHorizontal().x(d => d.source.y).y(d => d.source.x)`, which
-            // dereferenced twice: the accessor is handed the source point and then asked
-            // for *its* `.source`, giving undefined. It threw `TypeError: Cannot read
-            // properties of undefined (reading 'y')` on the very first link, and because
-            // that happens before the node join, **no node was ever created** — the tree
-            // drew its edges and nothing else. Only visible by driving the real page:
-            // re-running `updateTree()` by hand afterwards worked, because by then the
-            // enter selection was empty and this line never ran.
-            .attr("d", d => linkPath({ source: d.source, target: d.source }))
+            // (An earlier version dereferenced `d.source.source` here, threw on the first
+            // link, and no node was ever created. Pass points, not links.)
+            .attr("d", d => linkPath({
+                source: { x: d.source.x, y: d.source.y + NODE_W / 2 },
+                target: { x: d.source.x, y: d.source.y + NODE_W / 2 },
+            }))
             .attr("opacity", 0)
             .merge(link)
             .transition().duration(500)
-            .attr("d", linkPath)
+            .attr("d", edge)
             .attr("opacity", 1);
 
         link.exit().transition().duration(500).attr("opacity", 0).remove();
 
-        // Nodes
+        // Nodes: a card each.
         const node = g.selectAll(".node")
             .data(treeData.descendants(), d => d.id);
 
         const nodeEnter = node.enter().append("g")
-            .attr("class", d => `node ${d.data.revoked ? 'revoked' : ''} ${d.data.has_pending_escalation ? 'escalated' : ''}`)
+            .attr("class", nodeClass)
             .attr("transform", d => `translate(${d.y},${d.x})`)
             .attr("opacity", 0)
-            .on("click", (event, d) => openPanel(d.data));
+            .attr("tabindex", 0)
+            .attr("role", "button")
+            .on("click", (event, d) => openPanel(d.data))
+            .on("keydown", (event, d) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); openPanel(d.data); } });
 
-        nodeEnter.append("circle")
-            .attr("class", "pulse-ring")
-            .attr("r", 15);
-
-        nodeEnter.append("circle")
-            .attr("r", 15)
-            .attr("fill", "#FFFFFF")
-            .attr("stroke", "#0284C7")
-            .attr("stroke-width", "2.2px");
-
-        // BC-07: drawn after the node's own circle, unfilled, so it rings it and hides nothing.
-        nodeEnter.append("circle")
+        // BC-07: the taint outline, drawn first so it frames the card and hides nothing.
+        nodeEnter.append("rect")
             .attr("class", "taint-ring")
-            .attr("r", 21);
+            .attr("x", -NODE_W / 2 - 6).attr("y", -NODE_H / 2 - 6)
+            .attr("width", NODE_W + 12).attr("height", NODE_H + 12)
+            .attr("rx", 10);
+
+        nodeEnter.append("rect")
+            .attr("class", "card-bg")
+            .attr("x", -NODE_W / 2).attr("y", -NODE_H / 2)
+            .attr("width", NODE_W).attr("height", NODE_H)
+            .attr("rx", 6);
+
+        nodeEnter.append("rect")
+            .attr("class", "accent")
+            .attr("x", -NODE_W / 2 + 4).attr("y", -NODE_H / 2 + 10)
+            .attr("width", 3).attr("height", NODE_H - 20)
+            .attr("rx", 1.5);
 
         // The depth-0 node is the *principal* acting directly, not a delegated agent: a
         // root token carries no attenuation block, so it declares no `agent()` and no
@@ -854,46 +464,36 @@
         // inventing a name, which is correct there and reads as a missing label here,
         // beside `agt-doc-reader` and `agt-payer`. So the console names it for what it is.
         nodeEnter.append("text")
-            .attr("dy", -25)
-            .attr("x", 0)
-            .style("text-anchor", "middle")
+            .attr("class", "name")
+            .attr("x", -NODE_W / 2 + 18).attr("y", -10)
             .text(d => nodeLabel(d.data))
             .append("title")
             .text(d => nodeTitle(d.data));
 
         nodeEnter.append("text")
             .attr("class", "subtitle")
-            .attr("dy", 35)
-            .attr("x", 0)
-            .style("text-anchor", "middle")
+            .attr("x", -NODE_W / 2 + 18).attr("y", 7)
             .text(d => nodeSubtitle(d.data));
 
-        // Budget bars
-        const budgetGroup = nodeEnter.append("g")
-            .attr("transform", "translate(-25, 45)");
-
-        budgetGroup.append("rect")
+        // What it may still spend: a short bar and the figure beside it.
+        nodeEnter.append("rect")
             .attr("class", "budget-bar-bg")
-            .attr("fill", "#E2E8F0")
-            .attr("width", 50)
-            .attr("height", 4)
-            .attr("rx", 2);
+            .attr("x", -NODE_W / 2 + 18).attr("y", 17)
+            .attr("width", BAR_W).attr("height", 4).attr("rx", 2);
 
-        budgetGroup.append("rect")
+        nodeEnter.append("rect")
             .attr("class", "budget-bar-fg")
-            .attr("fill", "#0284C7")
-            .attr("width", d => {
-                if (!d.data.budget || d.data.budget.length === 0) return 0;
-                const b = d.data.budget[0];
-                if (b.total <= 0) return 0;
-                return (b.available / b.total) * 50;
-            })
-            .attr("height", 4)
-            .attr("rx", 2);
+            .attr("x", -NODE_W / 2 + 18).attr("y", 17)
+            .attr("width", d => spendWidth(d.data, BAR_W)).attr("height", 4).attr("rx", 2);
+
+        nodeEnter.append("text")
+            .attr("class", "spend")
+            .attr("x", -NODE_W / 2 + 18 + BAR_W + 8).attr("y", 22)
+            .text(d => spendText(d.data));
 
         // Update existing
         const nodeUpdate = node.merge(nodeEnter)
-            .attr("class", d => `node ${d.data.revoked ? 'revoked' : ''} ${d.data.has_pending_escalation ? 'escalated' : ''}`);
+            .attr("class", nodeClass);
 
         // Position *and* opacity in one transition on the merged selection.
         //
@@ -907,26 +507,38 @@
             .attr("transform", d => `translate(${d.y},${d.x})`)
             .attr("opacity", 1);
 
-        nodeUpdate.select("text")
+        nodeUpdate.select("text.name")
             .text(d => nodeLabel(d.data))
-            .select("title")
+            .append("title")
             .text(d => nodeTitle(d.data));
 
         nodeUpdate.select(".budget-bar-fg").transition().duration(500)
-            .attr("width", d => {
-                if (!d.data.budget || d.data.budget.length === 0) return 0;
-                const b = d.data.budget[0];
-                if (b.total <= 0) return 0;
-                return (b.available / b.total) * 50;
-            });
+            .attr("width", d => spendWidth(d.data, BAR_W));
+
+        nodeUpdate.select(".budget-bar-bg").attr("opacity", d => spendWidth(d.data, 1) || (spendOf(d.data) || {}).total > 0 ? 1 : 0);
+        nodeUpdate.select("text.spend")
+            .attr("x", d => (spendOf(d.data) || {}).total > 0 ? -NODE_W / 2 + 18 + BAR_W + 8 : -NODE_W / 2 + 18)
+            .text(d => spendText(d.data));
 
         nodeUpdate.select("text.subtitle")
             .text(d => nodeSubtitle(d.data));
 
-        const countEl = document.getElementById('agent-count-label');
-        if (countEl) countEl.textContent = treeData.descendants().length + " Sub-agents Tracked";
-
         node.exit().transition().duration(500).attr("opacity", 0).remove();
+
+        const all = treeData.descendants();
+        const levels = d3.max(all, d => d.depth);
+        const principal = rootNode.principal_id || rootNode.agent_id;
+        const sub = document.getElementById('tree-sub');
+        sub.textContent = "";
+        sub.append("Acting for ");
+        const who = document.createElement('span');
+        who.className = "mono";
+        who.title = principal;
+        who.textContent = principal.length > 24 ? principal.slice(0, 11) + "…" + principal.slice(-6) : principal;
+        sub.append(who, " · " + (all.length - 1) + " agent" + (all.length === 2 ? "" : "s")
+            + " under the principal, " + levels + " level" + (levels === 1 ? "" : "s") + " deep. Select an agent to see its authority.");
+
+        if (!fitted) { fitted = true; fitView(0); }
         if (exposureOn) scheduleExposure();
         scheduleTaint();
     }
@@ -972,20 +584,21 @@
             const a = at[f.from_agent], b = at[f.to_agent];
             if (seen.has(key) || !a || !b) return;
             seen.add(key);
-            // Bowed out to the right of both nodes, so a flow between siblings stacked in one
+            // Bowed out to the right of both cards, so a flow between siblings stacked in one
             // column reads as a separate edge rather than lying on top of the tree.
-            const bow = 90 + Math.abs(a.x - b.x) * 0.15;
-            const path = `M${a.y + 22},${a.x} C${a.y + bow},${a.x} ${b.y + bow},${b.x} ${b.y + 22},${b.x}`;
+            const right = NODE_W / 2 + 6;
+            const bow = 70 + Math.abs(a.x - b.x) * 0.15;
+            const path = `M${a.y + right},${a.x} C${a.y + right + bow},${a.x} ${b.y + right + bow},${b.x} ${b.y + right},${b.x}`;
             overlay.append("path").attr("class", "taint-link").attr("d", path)
                 .append("title").text(`${f.arg} came from ${f.from_agent}'s read (${f.from_tool})`);
             // On the curve's apex (its point at t = 0.5), centred: that sits in the gap between
             // two columns of the tree, where a label placed beside it ran into the next column.
             // The tool and the read are in the strip above and in the edge's tooltip.
-            overlay.append("text").attr("class", "taint-label")
-                .attr("x", (a.y + b.y) / 2 + 5.5 + 0.75 * bow)
-                .attr("y", (a.x + b.x) / 2 + 4)
-                .style("text-anchor", "middle")
-                .text(f.arg);
+            const lx = (a.y + b.y) / 2 + right + 0.75 * bow, ly = (a.x + b.x) / 2;
+            const label = overlay.append("g").attr("class", "taint-label").attr("transform", `translate(${lx},${ly})`);
+            const text = label.append("text").attr("y", 4).style("text-anchor", "middle").text(f.arg);
+            const w = text.node().getComputedTextLength() + 14;
+            label.insert("rect", "text").attr("x", -w / 2).attr("y", -10).attr("width", w).attr("height", 20).attr("rx", 10);
         });
     }
 
@@ -996,7 +609,7 @@
         const line = (parts) => {
             const div = document.createElement('div');
             parts.forEach(([text, mono]) => {
-                const span = document.createElement(mono ? 'span' : 'span');
+                const span = document.createElement('span');
                 if (mono) span.className = "mono";
                 span.textContent = text;
                 div.appendChild(span);
@@ -1022,7 +635,7 @@
     if (taskId) {
         const eventSource = new EventSource(`/v1/tree/${taskId}/stream`);
 
-        eventSource.onopen = () => setStatus("Connected", "live");
+        eventSource.onopen = () => setStatus("Live", "live");
         eventSource.onerror = () => setStatus("Disconnected", "down");
 
         eventSource.addEventListener('snapshot', (e) => {
@@ -1051,7 +664,7 @@
 
             updateTree(nodesData);
 
-            // If side panel is open for a changed node, refresh it
+            // If the details pane is open for a changed node, refresh it
             const openAgentId = document.getElementById('panel-agent-id').dataset.agentId;
             if (openAgentId) {
                 const updatedNode = nodesData.find(n => n.agent_id === openAgentId);
@@ -1065,41 +678,57 @@
         setStatus("No task selected", "off");
     }
 
+    function markSelected(agentId) {
+        g.selectAll(".node").classed("selected", d => agentId && d.data.agent_id === agentId);
+    }
+
     function closePanel() {
         document.getElementById('side-panel').classList.remove('open');
         document.getElementById('panel-agent-id').dataset.agentId = "";
         const revokeBox = document.getElementById('panel-revoke');
         if (revokeBox) revokeBox.dataset.agentId = '';
+        markSelected(null);
+        requestAnimationFrame(() => fitView(250));
     }
+    document.addEventListener('keydown', (e) => {
+        if (e.key === 'Escape' && document.getElementById('side-panel').classList.contains('open')) closePanel();
+    });
 
     function renderPanelState(node) {
         const agentEl = document.getElementById('panel-agent-id');
         agentEl.textContent = "";
         agentEl.appendChild(AgentIAM.copyChip(node.agent_id, node.agent_id));
         agentEl.dataset.agentId = node.agent_id;
+        markSelected(node.agent_id);
 
         let statusHtml = '';
+        const role = node.is_principal ? 'Principal' : (node.role && node.role !== 'unknown' ? node.role : 'Agent');
         if (node.revoked) {
-            statusHtml = `<div class="status-badge status-revoked">Revoked: ${node.revocation_reason}</div>`;
+            statusHtml = `<span class="badge deny">Revoked</span><span class="status-why">${esc(node.revocation_reason)}</span>`;
         } else if (node.has_pending_escalation) {
-            statusHtml = `<div class="status-badge status-escalated">Pending escalation</div>`;
+            statusHtml = `<span class="badge escalate">Waiting for approval</span>`;
         } else {
-            statusHtml = `<div class="status-badge status-active">Active</div>`;
+            statusHtml = `<span class="badge allow">Active</span>`;
+        }
+        statusHtml += `<span class="badge neutral">${esc(role)}</span><span class="badge neutral">Depth ${esc(node.depth)}</span>`;
+        if (node.last_outcome) {
+            statusHtml += `<p class="last-call dim">Last call ${node.last_outcome === 'deny' ? 'refused' : node.last_outcome === 'escalate' ? 'escalated' : 'allowed'}`
+                + (node.last_reason_code && node.last_reason_code !== 'OK' ? ` (<code>${esc(node.last_reason_code)}</code>)` : '')
+                + (node.last_seen ? ` at ${esc(new Date(node.last_seen).toLocaleTimeString())}` : '') + `.</p>`;
         }
         document.getElementById('panel-status').innerHTML = statusHtml;
 
         let budgetHtml = '';
         if (node.budget && node.budget.length > 0) {
-            budgetHtml = `<div class="panel-budget-box"><div class="panel-budget-title">Budgets</div>`;
+            budgetHtml = `<h3 class="panel-section-title">Budget left</h3><dl class="kv budget-kv">`;
             node.budget.forEach(b => {
-                budgetHtml += `
-                    <div class="panel-budget-row">
-                        <span>${b.dimension}</span>
-                        <span class="mono">${b.available} / ${b.total}</span>
-                    </div>
-                `;
+                if (Number(b.total) === 0 && b.dimension !== 'spend_bdt') return;
+                const value = b.dimension === 'spend_bdt'
+                    ? `${AgentIAM.bdt(b.available)} of ${AgentIAM.bdt(b.total)}`
+                    : `${money(b.available)} of ${money(b.total)}`;
+                budgetHtml += `<dt>${esc(DIMENSION_LABELS[b.dimension] || b.dimension)}</dt><dd class="plain">${esc(value)}</dd>`;
             });
-            budgetHtml += `</div>`;
+            budgetHtml += `</dl>`;
         }
         document.getElementById('panel-budget').innerHTML = budgetHtml;
         renderRevokeControl(node);
@@ -1135,14 +764,15 @@
         box.hidden = false;
         const below = descendantsOf(node).length;
         const what = node.depth === 0
-            ? `the task's root authority — <strong>every agent in this task</strong>`
+            ? `the task's root authority, <strong>every agent in this task</strong>`
             : below > 0
-                ? `<strong>${node.agent_id}</strong> and the ${below} agent${below === 1 ? '' : 's'} it delegated to`
-                : `<strong>${node.agent_id}</strong>`;
+                ? `<strong>${esc(node.agent_id)}</strong> and the ${below} agent${below === 1 ? '' : 's'} it delegated to`
+                : `<strong>${esc(node.agent_id)}</strong>`;
         box.innerHTML = `
-            <p>Emergency kill-switch: revokes ${what}. Their next call is refused at every PEP.</p>
-            <input type="text" id="revoke-reason" placeholder="Reason (recorded in the audit trail)" maxlength="200">
-            <button type="button" id="revoke-btn" disabled>Revoke agent &amp; subtree</button>
+            <h3 class="panel-section-title">Emergency stop</h3>
+            <p>Revokes ${what}. Their next call is refused at every PEP.</p>
+            <input type="text" id="revoke-reason" placeholder="Reason, recorded in the audit trail" maxlength="200" aria-label="Reason">
+            <button type="button" class="btn danger" id="revoke-btn" disabled>Revoke agent &amp; subtree</button>
             <div class="revoke-msg" id="revoke-msg" role="status"></div>`;
         const reason = document.getElementById('revoke-reason');
         const button = document.getElementById('revoke-btn');
@@ -1183,8 +813,9 @@
         }
         // The control plane's own half — saved, then published to every PEP's channel. It
         // cannot see when each PEP applied it; that figure is NFR-4's (T-039).
-        msg.innerHTML = `Revoked. Saved and published in <strong>${body.persisted_and_published_ms} ms</strong>; `
+        msg.innerHTML = `Revoked. Saved and published in <strong>${esc(body.persisted_and_published_ms)} ms</strong>; `
             + `PEPs apply it as the message arrives (11 µs–16 ms p99 measured, T-039).`;
+        AgentIAM.toast(node.agent_id + " revoked", "ok");
         try {
             const snap = await fetch(`/v1/tree/${taskId}`);
             if (snap.ok) {
@@ -1219,15 +850,15 @@
             const label = principal.length > 22 ? (principal.slice(0, 10) + '…' + principal.slice(-6)) : principal;
             who = `<div class="authority-principal">
                  <span class="authority-principal-label">Acting for</span>
-                 <span class="copy-chip" title="${principal} (Click to copy)" onclick="AgentIAM.copy('${principal}', this); event.stopPropagation();">
-                     <span class="chip-val mono">${label}</span>
-                     <svg class="chip-icon" viewBox="0 0 24 24" width="11" height="11" stroke="currentColor" stroke-width="2" fill="none"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path></svg>
+                 <span class="copy-chip" title="${esc(principal)} (Click to copy)" data-copy="${esc(principal)}">
+                     <span class="chip-val mono">${esc(label)}</span>
+                     <svg class="icon sm" aria-hidden="true"><use href="/static/icons.svg#i-copy"/></svg>
                  </span>
                </div>`;
         }
 
         if (!a) {
-            return who + `<p class="muted">No folded authority on this agent's records &mdash; they
+            return who + `<p class="dim">No folded authority on this agent's records: they
                     predate the enforcement point recording it. The block ids below are all
                     that was captured.</p>`;
         }
@@ -1261,34 +892,35 @@
                     : (hop.agent_id || `depth ${hop.depth}, no call on record`);
                 const amount = hop.ceiling !== null && hop.ceiling !== undefined
                     ? AgentIAM.bdt(hop.ceiling) : '—';
-                return `<span class="chain-hop${hop.binding ? ' chain-hop-binding' : ''}"
+                return `<li class="chain-hop${hop.binding ? ' chain-hop-binding' : ''}"
                               title="${hop.binding ? 'sets this agent&#39;s limit' : ''}">
-                          <strong class="mono">${amount}</strong> <span class="dim">${who}</span>
-                        </span>`;
+                          <span class="dim">${esc(who)}</span><strong>${esc(amount)}</strong>
+                          ${hop.binding ? '<span class="badge brand">sets the limit</span>' : ''}
+                        </li>`;
             });
             html += `<div class="authority-chain-line">
                        <span class="authority-principal-label">Narrowed by</span>
-                       ${hops.join('<span class="dim" aria-hidden="true"> &rarr; </span>')}
+                       <ol class="chain-hops">${hops.join('')}</ol>
                      </div>`;
         }
 
         const rows = [];
-        rows.push(['Role', a.role || '<span class="dim">none declared</span>']);
-        rows.push(['Depth', `${a.depth}${a.max_depth !== null ? ' of ' + a.max_depth : ''}`]);
+        rows.push(['Role', a.role ? esc(a.role) : '<span class="dim">none declared</span>']);
+        rows.push(['Depth', `${esc(a.depth)}${a.max_depth !== null ? ' of ' + esc(a.max_depth) : ''}`]);
         rows.push(['Scopes', a.scopes && a.scopes.length
-            ? a.scopes.map(s => `<code>${s}</code>`).join(' ')
-            : '<span class="dim">none — this token can ask for nothing</span>']);
+            ? a.scopes.map(s => `<code>${esc(s)}</code>`).join(' ')
+            : '<span class="dim">none: this token can ask for nothing</span>']);
         for (const [dim, value] of Object.entries(ceilings)) {
             if (dim === 'spend_bdt') continue;
-            rows.push([DIMENSION_LABELS[dim] || dim, money(value)]);
+            rows.push([esc(DIMENSION_LABELS[dim] || dim), money(value)]);
         }
         if (a.expires_at) {
-            rows.push(['Expires', new Date(a.expires_at).toLocaleString()]);
+            rows.push(['Expires', esc(new Date(a.expires_at).toLocaleString())]);
         }
-        rows.push(['Decisions', String(a.decisions)]);
+        rows.push(['Decisions', esc(String(a.decisions))]);
 
-        html += '<dl class="authority-grid">'
-            + rows.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join('')
+        html += '<dl class="kv authority-grid">'
+            + rows.map(([k, v]) => `<dt>${k}</dt><dd class="plain">${v}</dd>`).join('')
             + '</dl>';
 
         // Stated, not buried: the fold covers the caveats the reader recognized, so an
@@ -1300,17 +932,28 @@
         return html + '</div>';
     }
 
+    document.getElementById('panel-caveats').addEventListener('click', (e) => {
+        const chip = e.target.closest('[data-copy]');
+        if (chip) { AgentIAM.copy(chip.dataset.copy, chip); e.stopPropagation(); }
+    });
+
     async function openPanel(node) {
+        if (node.unseen) {
+            AgentIAM.toast((node.is_principal ? "The principal" : "This agent") + " has made no calls, so the PEP holds no record of its caveats. Its children's tokens prove it exists.", "info");
+            return;
+        }
         panelAuthority = null;
         renderPanelState(node);
+        const wasOpen = document.getElementById('side-panel').classList.contains('open');
         document.getElementById('side-panel').classList.add('open');
+        if (!wasOpen) requestAnimationFrame(() => fitView(250));
 
-        document.getElementById('panel-section-title').textContent = "Token chain & caveats";
+        document.getElementById('panel-section-title').textContent = "Authority";
         const caveatsContainer = document.getElementById('panel-caveats');
-        caveatsContainer.innerHTML = '<p class="muted">Loading block sources…</p>';
+        caveatsContainer.innerHTML = '<div class="skeleton-row"></div><div class="skeleton-row"></div>';
 
         try {
-            const resp = await fetch(`/v1/tree/${taskId}/blocks/${node.agent_id}`);
+            const resp = await fetch(`/v1/tree/${taskId}/blocks/${encodeURIComponent(node.agent_id)}`);
             if (!resp.ok) throw new Error('Failed to fetch caveats');
             const data = await resp.json();
             panelAuthority = data.authority || null;
@@ -1324,12 +967,12 @@
                 html += `<details class="chain-details"><summary>Token chain (${data.blocks.length} blocks)</summary>`
                     + data.blocks.map(b => `
                     <div class="caveat-block">
-                        <div class="label dim" style="text-transform:uppercase; letter-spacing:0.05em; margin-bottom:0.4rem;">Block ${b.index} • ${b.block_id.substring(0,8)}…</div>
-                        <pre>${b.source}</pre>
+                        <div class="label">Block ${esc(b.index)} · <span class="mono">${esc(b.block_id.substring(0,8))}…</span></div>
+                        <pre>${esc(b.source)}</pre>
                     </div>
                 `).join('') + '</details>';
             } else {
-                html += '<p class="muted">No token chain blocks found.</p>';
+                html += '<p class="dim">No token chain blocks found.</p>';
             }
             caveatsContainer.innerHTML = html;
         } catch (e) {
@@ -1348,7 +991,7 @@
 
     function taka(value) {
         if (value === null || value === undefined) return "not bounded";
-        return "\u09F3" + Number(value).toLocaleString("en-US", { maximumFractionDigits: 0 });
+        return "৳" + Number(value).toLocaleString("en-US", { maximumFractionDigits: 0 });
     }
 
     function scheduleExposure() {
@@ -1380,15 +1023,22 @@
         const on = exposureOn && exposure;
         g.selectAll(".node").each(function (d) {
             const sel = d3.select(this);
-            let tag = sel.select("text.exposure-tag");
+            let tag = sel.select("g.exposure-tag");
             const e = on ? exposure.exposures[d.data.agent_id] : null;
             if (!e) { tag.remove(); return; }
             if (tag.empty()) {
-                tag = sel.append("text").attr("dy", 64).attr("x", 0).style("text-anchor", "middle");
+                // A badge on the card's top edge, right-aligned: below the card it ran into
+                // the next sibling, which sits only a few pixels away.
+                tag = sel.append("g");
+                tag.append("rect").attr("y", -10).attr("height", 20).attr("rx", 10);
+                tag.append("text").attr("y", 4).style("text-anchor", "middle");
             }
             const safe = e.worst_case !== null && Number(e.worst_case) === 0;
-            tag.attr("class", "exposure-tag " + (safe ? "safe" : "risk"))
-               .text("if hijacked: " + taka(e.worst_case));
+            tag.attr("class", "exposure-tag " + (safe ? "safe" : "risk"));
+            const text = tag.select("text").text("if hijacked: " + taka(e.worst_case));
+            const w = text.node().getComputedTextLength() + 16;
+            tag.select("rect").attr("x", -w / 2).attr("width", w);
+            tag.attr("transform", `translate(${NODE_W / 2 - w / 2 - 10}, ${-NODE_H / 2})`);
         });
         g.selectAll(".node").classed("hijacked", d => on && simulated === d.data.agent_id);
         renderStrip();
@@ -1411,10 +1061,15 @@
             if (worst === null || value > worst.value) worst = { id: n.id, value: value, e: e };
         }
         const lead = document.createElement('span');
-        lead.innerHTML = worst
-            ? `Worst single agent: <strong></strong>`
-            : `No agents recorded yet.`;
-        if (worst) lead.querySelector('strong').textContent = worst.id + " " + taka(worst.e.worst_case);
+        lead.className = "lead";
+        if (worst) {
+            lead.append("Worst single agent: ");
+            const strong = document.createElement('strong');
+            strong.textContent = worst.id + " " + taka(worst.e.worst_case);
+            lead.appendChild(strong);
+        } else {
+            lead.textContent = "No agents recorded yet.";
+        }
         strip.appendChild(lead);
         for (const n of exposure.nodes.filter(n => n.kind === "pep")) {
             const e = exposure.exposures[n.id];
@@ -1434,11 +1089,13 @@
     function boundsList(e) {
         const items = e.bounds.map(b => {
             const li = document.createElement('li');
-            li.textContent = (b.rule === e.binding ? "▶ " : "") + b.rule + ": "
+            if (b.rule === e.binding) li.className = "binding";
+            li.textContent = b.rule + ": "
                 + (b.value === null ? "not bounded" : taka(b.value)) + ". " + b.reason;
             return li;
         });
         const ul = document.createElement('ul');
+        ul.className = "bounds";
         items.forEach(li => ul.appendChild(li));
         return ul;
     }
@@ -1478,6 +1135,7 @@
             simulated = simulated === node.agent_id ? null : node.agent_id;
             if (!simulated) clearSimulation();
             renderExposure();
+            if (simulated) fitView(400);
         };
         wrap.append(title, figure, why, boundsList(e), assumptionsBlock(e), btn);
         box.appendChild(wrap);
@@ -1506,7 +1164,7 @@
         const spending = new Set(draws.map(x => x.source));
         const label = id => (exposure.nodes.find(n => n.id === id) || { label: id }).label;
         const overlay = g.append("g").attr("class", "attack-overlay");
-        const toolX = maxY + 240, poolX = maxY + 470;
+        const toolX = maxY + NODE_W / 2 + 200, poolX = toolX + 240;
         const place = {};
         calls.forEach((c, i) => { place[c.target] = { x: toolX, y: origin.x + (i - (calls.length - 1) / 2) * 62 }; });
         draws.forEach(d => { place[d.target] = { x: poolX, y: place[d.source] ? place[d.source].y : origin.x }; });
@@ -1514,7 +1172,7 @@
         calls.forEach(c => {
             overlay.append("path")
                 .attr("class", "attack-link " + (spending.has(c.target) ? "money" : "inert"))
-                .attr("d", curve({ source: { x: origin.y + 18, y: origin.x }, target: { x: toolX - 70, y: place[c.target].y } }));
+                .attr("d", curve({ source: { x: origin.y + NODE_W / 2, y: origin.x }, target: { x: toolX - 70, y: place[c.target].y } }));
         });
         draws.forEach(d => {
             overlay.append("path").attr("class", "attack-link money")
@@ -1524,9 +1182,9 @@
             const n = overlay.append("g").attr("class", "attack-node " + (money ? "money" : "inert"))
                 .attr("transform", `translate(${at.x},${at.y})`);
             const w = id.startsWith("pool:") ? 160 : 140;
-            n.append("rect").attr("x", -w / 2).attr("y", -20).attr("width", w).attr("height", 40);
+            n.append("rect").attr("x", -w / 2).attr("y", -22).attr("width", w).attr("height", 44).attr("rx", 6);
             n.append("text").attr("y", -3).style("text-anchor", "middle").text(shorten(label(id)));
-            n.append("text").attr("class", "attack-sub").attr("y", 12).style("text-anchor", "middle").text(sub);
+            n.append("text").attr("class", "attack-sub").attr("y", 13).style("text-anchor", "middle").text(sub);
         }
         calls.forEach(c => box(c.target, place[c.target], spending.has(c.target),
             spending.has(c.target) ? "moves money" : "moves no money"));
@@ -1542,8 +1200,9 @@
         const agentEl = document.getElementById('panel-agent-id');
         agentEl.textContent = node.label;
         agentEl.dataset.agentId = "";
+        markSelected(null);
         document.getElementById('panel-status').innerHTML =
-            '<div class="status-badge status-escalated">PEP database login</div>';
+            '<span class="badge escalate">PEP database login</span>';
         document.getElementById('panel-budget').innerHTML = "";
         const revoke = document.getElementById('panel-revoke');
         if (revoke) revoke.hidden = true;

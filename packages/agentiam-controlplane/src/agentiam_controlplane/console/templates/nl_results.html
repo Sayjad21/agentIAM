@@ -18,6 +18,8 @@
     <strong>Success:</strong> {% if compiled_by == "template" %}the rule was added to the current policy{% else %}the model returned the updated policy{% endif %}. Review the diff below before activating.
 </div>
 
+{# This must stay the first <script> in the response: a unit test lifts it out and runs it
+   through `node --check` to prove hostile model output cannot break out of the string. #}
 <script>
     // Update the Cedar editor with the generated source
     // `tojson`, not a template literal around `| safe`: model output containing a backtick
@@ -25,74 +27,96 @@
     document.getElementById('cedar-editor').value = {{ cedar_source | tojson }};
 </script>
 
-<h3>Auto-Generated Tests (T-029)</h3>
-<table class="results-table">
-    <thead>
-        <tr>
-            <th>Test Name</th>
-            <th>Expected</th>
-            <th>Actual</th>
-            <th>Result</th>
-        </tr>
-    </thead>
-    <tbody>
-        {% for res in auto_test_results %}
-        <tr class="{% if not res.passed %}row-fail{% endif %}">
-            <td>
-                <strong>{{ res.test.name }}</strong>
-                <div class="small muted">{{ res.test.description }}</div>
-                <div class="small muted">role={{ res.test.role }} depth={{ res.test.depth }} &rarr; {{ res.test.operation }} on {{ res.test.tool }}{% if res.test.amount and res.test.amount != "0" %} (amount {{ res.test.amount }}){% endif %}{% if res.test.elevated %} elevated{% endif %}</div>
-            </td>
-            <td>
-                {% if res.test.expected %}
-                    <span class="badge allow">ALLOW</span>
-                {% else %}
-                    <span class="badge deny">DENY</span>
-                {% endif %}
-            </td>
-            <td>
-                {% if res.error %}
-                    <span class="badge neutral">ERROR</span>
-                {% elif res.allowed %}
-                    <span class="badge allow">ALLOW</span>
-                {% else %}
-                    <span class="badge deny">DENY</span>
-                {% endif %}
-            </td>
-            <td>
-                {% if res.passed %}
-                    <span class="check-mark">✓ PASS</span>
-                {% else %}
-                    <span class="x-mark">✗ FAIL</span>
-                    {% if res.error %}
-                    <div class="small muted">{{ res.error }}</div>
-                    {% endif %}
-                {% endif %}
-            </td>
-        </tr>
-        {% endfor %}
-    </tbody>
-</table>
+{% set auto_failed = auto_test_results | rejectattr('passed') | list | length %}
+{% set corpus_failed = summary.failures | length %}
 
-<h3>Corpus Evaluation (T-026)</h3>
+<div class="nl-steps">
+<section class="nl-step">
+    <header class="nl-step-head">
+        <span class="step-mark {% if auto_failed %}bad{% else %}ok{% endif %}">
+            <svg class="icon" aria-hidden="true"><use href="/static/icons.svg#i-{% if auto_failed %}dismiss-circle-f{% else %}checkmark-circle-f{% endif %}"/></svg></span>
+        <div>
+            <h3>Auto-Generated Tests (T-029)</h3>
+            <span class="dim">Cases written for this rule, from the sentence: {{ auto_test_results | length - auto_failed }} of {{ auto_test_results | length }} pass.</span>
+        </div>
+    </header>
+    <div class="table-wrap results-wrap">
+    <table class="grid results-table">
+        <thead>
+            <tr>
+                <th>Test</th>
+                <th>Expected</th>
+                <th>Actual</th>
+                <th>Result</th>
+            </tr>
+        </thead>
+        <tbody>
+            {% for res in auto_test_results %}
+            <tr class="{% if not res.passed %}row-fail{% endif %}">
+                <td class="case-cell">
+                    <b>{{ res.test.name }}</b>
+                    <span class="dim">{{ res.test.description }}</span>
+                    <span class="dim mono">role={{ res.test.role }} depth={{ res.test.depth }} &rarr; {{ res.test.operation }} on {{ res.test.tool }}{% if res.test.amount and res.test.amount != "0" %} (amount {{ res.test.amount }}){% endif %}{% if res.test.elevated %} elevated{% endif %}</span>
+                </td>
+                <td>
+                    {% if res.test.expected %}<span class="badge allow">Allow</span>{% else %}<span class="badge deny">Deny</span>{% endif %}
+                </td>
+                <td>
+                    {% if res.error %}
+                        <span class="badge neutral">Error</span>
+                    {% elif res.allowed %}
+                        <span class="badge allow">Allow</span>
+                    {% else %}
+                        <span class="badge deny">Deny</span>
+                    {% endif %}
+                </td>
+                <td class="verdict-cell">
+                    {% if res.passed %}
+                        <span class="verdict pass"><svg class="icon sm" aria-hidden="true"><use href="/static/icons.svg#i-checkmark-circle-f"/></svg>Passes</span>
+                    {% else %}
+                        <span class="verdict fail"><svg class="icon sm" aria-hidden="true"><use href="/static/icons.svg#i-dismiss-circle-f"/></svg>Fails</span>
+                        {% if res.error %}<span class="dim">{{ res.error }}</span>{% endif %}
+                    {% endif %}
+                </td>
+            </tr>
+            {% endfor %}
+        </tbody>
+    </table>
+    </div>
+</section>
+
+<section class="nl-step">
+    <header class="nl-step-head">
+        <span class="step-mark {% if corpus_failed %}bad{% else %}ok{% endif %}">
+            <svg class="icon" aria-hidden="true"><use href="/static/icons.svg#i-{% if corpus_failed %}dismiss-circle-f{% else %}checkmark-circle-f{% endif %}"/></svg></span>
+        <div>
+            <h3>Corpus Evaluation (T-026)</h3>
+            <span class="dim">Every approved workflow and every attack the policy must keep refusing.</span>
+        </div>
+    </header>
 {# `summary.failures` holds the failing PolicyTestResults, not a count — `app.py` reads it
    as `len(summary.failures)` and iterates `r.case.name` over it. Comparing it to 0 was
    always false, so this rendered the error branch even on a clean 51/51, and printing it
    dumped the whole tuple's Python repr into the page. Names are capped at five, matching
    what `/policy/activate` puts in its 409. #}
-{% if summary.failures | length == 0 %}
+{% if corpus_failed == 0 %}
 <div class="alert success">
     All {{ summary.total }} corpus tests passed against the generated policy.
 </div>
 {% else %}
 <div class="alert error">
-    {{ summary.failures | length }} / {{ summary.total }} corpus tests failed against the
-    generated policy — {{ summary.failures[:5] | map(attribute='case.name') | join(', ') }}{% if summary.failures | length > 5 %} (and {{ summary.failures | length - 5 }} more){% endif %}.
+    {{ corpus_failed }} / {{ summary.total }} corpus tests failed against the
+    generated policy — {{ summary.failures[:5] | map(attribute='case.name') | join(', ') }}{% if corpus_failed > 5 %} (and {{ corpus_failed - 5 }} more){% endif %}.
 </div>
 {% endif %}
 
-<div class="cicd-table-wrap">
-<table class="results-table">
+<div class="pivot test-filter" role="group" aria-label="Test filters">
+    <button type="button" data-mode="all" onclick="AgentIAM.filterTests('all')">All ({{ summary.total }})</button>
+    <button type="button" data-mode="failed" onclick="AgentIAM.filterTests('failed')">Failed only ({{ corpus_failed }})</button>
+    <button type="button" data-mode="passed" onclick="AgentIAM.filterTests('passed')">Passed ({{ summary.total - corpus_failed }})</button>
+</div>
+<div class="table-wrap results-wrap">
+<table class="grid results-table filterable">
     <thead>
         <tr>
             <th>Operation</th>
@@ -105,36 +129,34 @@
     <tbody>
         {% for item in diffs %}
         <tr class="{% if not item.passed %}row-fail{% else %}row-pass{% endif %}{% if item.changed %} row-changed{% endif %}">
-            <td>
-                {{ item.case.operation }}
-                <div class="small muted">Role: {{ item.case.role }}</div>
+            <td class="case-cell">
+                <b class="mono">{{ item.case.operation }}</b>
+                <span class="dim">Role: {{ item.case.role }} · {{ item.case.name }}</span>
             </td>
             <td>
-                {% if item.case.amount > 0 %}Amt: {{ item.case.amount | bdt }}{% endif %}
-                {% if item.case.tool %}<br>Tool: {{ item.case.tool }}{% endif %}
-                {% if item.case.depth > 0 %}<br>Depth: {{ item.case.depth }}{% endif %}
+                <span class="cond">
+                {% if item.case.amount > 0 %}<span>Amount {{ item.case.amount | bdt }}</span>{% endif %}
+                {% if item.case.tool %}<span>Tool <span class="mono">{{ item.case.tool }}</span></span>{% endif %}
+                {% if item.case.depth > 0 %}<span>Depth {{ item.case.depth }}</span>{% endif %}
+                </span>
             </td>
             <td>
-                {% if item.candidate_allowed %}
-                    <span class="badge allow">ALLOW</span>
-                {% else %}
-                    <span class="badge deny">DENY</span>
-                {% endif %}
+                {% if item.candidate_allowed %}<span class="badge allow">Allow</span>{% else %}<span class="badge deny">Deny</span>{% endif %}
             </td>
             <td>
                 {% if item.current_allowed is none %}
                     <span class="badge neutral">N/A</span>
                 {% elif item.current_allowed %}
-                    <span class="badge allow">ALLOW</span>
+                    <span class="badge allow">Allow</span>
                 {% else %}
-                    <span class="badge deny">DENY</span>
+                    <span class="badge deny">Deny</span>
                 {% endif %}
             </td>
-            <td>
+            <td class="verdict-cell">
                 {% if item.passed %}
-                    <span class="check-mark">✓ PASS</span>
+                    <span class="verdict pass"><svg class="icon sm" aria-hidden="true"><use href="/static/icons.svg#i-checkmark-circle-f"/></svg>Passes</span>
                 {% else %}
-                    <span class="x-mark">✗ FAIL</span>
+                    <span class="verdict fail"><svg class="icon sm" aria-hidden="true"><use href="/static/icons.svg#i-dismiss-circle-f"/></svg>Fails</span>
                 {% endif %}
             </td>
         </tr>
@@ -142,25 +164,35 @@
     </tbody>
 </table>
 </div>
+</section>
+</div>
+<script>
+    AgentIAM.filterTests('{% if corpus_failed > 0 %}failed{% else %}all{% endif %}');
+</script>
 
 {% if can_activate %}
-<div class="activation-panel">
-    <h3>Ready for Activation</h3>
-    <p class="muted">The generated policy passed both the auto-generated tests and the master corpus. It is safe to activate.</p>
-    
+<div class="activation-panel ready">
+    <svg class="icon lg" aria-hidden="true"><use href="/static/icons.svg#i-shield-checkmark-f"/></svg>
+    <div class="activation-text">
+        <h3>Ready for Activation</h3>
+        <span>The generated policy passed both the auto-generated tests and the master corpus. It is safe to activate.</span>
+    </div>
     <form hx-post="/policy/activate" hx-target="#results-container">
         <!-- We use the content of the cedar-editor to ensure manual tweaks are captured -->
         <input type="hidden" name="source" id="activate-source-input" value="">
         {# The digest of the English this came from, so the published bundle can say so without
            storing the English itself (spec 05 §5.7.3). #}
         <input type="hidden" name="nl_digest" value="{{ nl_digest }}">
-        <button type="submit" class="btn success" onclick="document.getElementById('activate-source-input').value = document.getElementById('cedar-editor').value;">Activate Policy</button>
+        <button type="submit" class="btn primary" onclick="document.getElementById('activate-source-input').value = document.getElementById('cedar-editor').value;">Activate Policy</button>
     </form>
 </div>
 {% else %}
-<div class="activation-panel">
-    <h3>Activation Blocked</h3>
-    <p class="muted">The policy cannot be activated because it failed tests. Review the failures above, adjust your Natural Language prompt, or manually fix the Cedar code.</p>
+<div class="activation-panel blocked">
+    <svg class="icon lg" aria-hidden="true"><use href="/static/icons.svg#i-lock-closed-f"/></svg>
+    <div class="activation-text">
+        <h3>Activation Blocked</h3>
+        <span>The policy cannot be activated because it failed tests. Review the failures above, adjust your Natural Language prompt, or manually fix the Cedar code.</span>
+    </div>
     <button class="btn primary" disabled>Activate Policy</button>
 </div>
 {% endif %}

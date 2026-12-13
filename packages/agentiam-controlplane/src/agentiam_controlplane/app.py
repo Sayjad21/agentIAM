@@ -37,6 +37,7 @@ from agentiam_controlplane.exposure_api import build_router as build_exposure_ro
 from agentiam_controlplane.mandates_api import build_router as build_mandates_router
 from agentiam_controlplane.metrics_api import build_router as build_metrics_router
 from agentiam_controlplane.nl_compiler.compiler import compile_nl_to_policy, statement_digest
+from agentiam_controlplane.nl_compiler.templates import SHAPES
 from agentiam_controlplane.policy_api import build_router as build_policy_router
 from agentiam_controlplane.revocations_api import build_router as build_revocations_router
 from agentiam_controlplane.taint_api import build_router as build_taint_router
@@ -460,6 +461,7 @@ def create_app(
     exports verifiable bundles, and, when its interval is positive, the lifespan seals the
     chain on that interval. Without it the custody routes answer 503.
     """
+    from agentiam_controlplane.console.avatars import avatar_colour
     from agentiam_controlplane.console.money import DEFAULT_BDT_PER_USD, format_bdt, format_taka
 
     display_rate = bdt_per_usd if bdt_per_usd is not None else DEFAULT_BDT_PER_USD
@@ -469,6 +471,7 @@ def create_app(
         Decimal(str(value)), bdt_per_usd=display_rate
     )
     templates.env.filters["taka"] = lambda value: format_taka(Decimal(str(value)))
+    templates.env.filters["avatar_colour"] = avatar_colour
 
     reaper = (
         _reaper_lifespan(session_factory, reaper_interval_s, now)
@@ -882,6 +885,7 @@ def create_app(
                 "source": await _current_source(),
                 "bundles": bundles,
                 "can_publish": session_factory is not None and policy_publishing is not None,
+                "examples": SHAPES,
             },
         )
 

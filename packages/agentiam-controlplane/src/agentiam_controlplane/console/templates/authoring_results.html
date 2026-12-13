@@ -7,82 +7,71 @@
     {% set pass_pct = ((summary.passed / summary.total) * 100) | round(1) if summary.total > 0 else 0 %}
     {% set fail_pct = (100 - pass_pct) | round(1) if summary.total > 0 else 0 %}
 
-    <div class="cicd-summary-strip">
-        <div class="cicd-metrics">
-            <span class="cicd-pill total"><span class="cicd-dot"></span> Total <strong>{{ summary.total }} Tests</strong></span>
-            <span class="cicd-pill pass"><span class="cicd-dot pass"></span> Tests Passed <strong>{{ summary.passed }} / {{ summary.total }}</strong></span>
-            <span class="cicd-pill fail"><span class="cicd-dot fail"></span> Failures <strong>{{ summary.failed }}</strong></span>
+    <div class="test-summary{% if summary.failed > 0 %} has-fail{% endif %}">
+        <div class="test-figure">
+            <span class="big">{{ summary.passed }} / {{ summary.total }}</span>
+            <span class="of">corpus tests pass</span>
         </div>
-
-        <div class="cicd-progress-wrap">
-            <div class="cicd-progress-bar" title="{{ pass_pct }}% Passed, {{ fail_pct }}% Failed">
-                <div class="cicd-seg-pass" style="width: {{ pass_pct }}%;"></div>
-                <div class="cicd-seg-fail" style="width: {{ fail_pct }}%;"></div>
+        <div class="test-bar-wrap">
+            <div class="test-bar" title="{{ pass_pct }}% Passed, {{ fail_pct }}% Failed">
+                <div class="seg pass" style="width: {{ pass_pct }}%;"></div>
+                {% if summary.failed > 0 %}<div class="seg fail" style="width: {{ fail_pct }}%;"></div>{% endif %}
             </div>
-            <span class="cicd-progress-label mono">{{ pass_pct }}% passing</span>
+            <div class="test-counts">
+                <span><svg class="icon sm ok" aria-hidden="true"><use href="/static/icons.svg#i-checkmark-circle-f"/></svg>Passed <b>{{ summary.passed }}</b></span>
+                <span><svg class="icon sm bad" aria-hidden="true"><use href="/static/icons.svg#i-dismiss-circle-f"/></svg>Failures <b>{{ summary.failed }}</b></span>
+                <span class="mono">{{ pass_pct }}% passing</span>
+            </div>
         </div>
-
-        <div class="cicd-filters" role="group" aria-label="Test filters">
-            <button type="button" class="cicd-filter-btn" data-mode="all" onclick="AgentIAM.filterTests('all')">
-                All ({{ summary.total }})
-            </button>
-            <button type="button" class="cicd-filter-btn{% if summary.failed > 0 %} active{% endif %}" data-mode="failed" onclick="AgentIAM.filterTests('failed')">
-                Failed Only ({{ summary.failed }})
-            </button>
-            <button type="button" class="cicd-filter-btn{% if summary.failed == 0 %} active{% endif %}" data-mode="passed" onclick="AgentIAM.filterTests('passed')">
-                Passed ({{ summary.passed }})
-            </button>
+        <div class="pivot test-filter" role="group" aria-label="Test filters">
+            <button type="button" data-mode="all" onclick="AgentIAM.filterTests('all')">All ({{ summary.total }})</button>
+            <button type="button" data-mode="failed" onclick="AgentIAM.filterTests('failed')">Failed only ({{ summary.failed }})</button>
+            <button type="button" data-mode="passed" onclick="AgentIAM.filterTests('passed')">Passed ({{ summary.passed }})</button>
         </div>
     </div>
 
     {% if diffs %}
-    <div class="cicd-table-wrap">
-        <table class="results-table">
+    <div class="table-wrap results-wrap">
+        <table class="grid results-table filterable">
             <thead>
                 <tr>
-                    <th>Test Case</th>
+                    <th>Test case</th>
                     <th>Expected</th>
-                    <th>Candidate Result</th>
-                    <th>Change vs Current</th>
+                    <th>Candidate result</th>
+                    <th>Change vs current</th>
                 </tr>
             </thead>
             <tbody>
                 {% for diff in diffs %}
                 <tr class="{% if not diff.passed %}row-fail{% else %}row-pass{% endif %}{% if diff.changed %} row-changed{% endif %}">
-                    <td>
-                        <strong>{{ diff.case.name }}</strong>
-                        <div class="muted small">{{ diff.case.description }}</div>
+                    <td class="case-cell">
+                        <b>{{ diff.case.name }}</b>
+                        <span class="dim">{{ diff.case.description }}</span>
                     </td>
                     <td>
-                        <span class="badge {% if diff.case.expected %}allow{% else %}deny{% endif %}">
-                            {{ "Allow" if diff.case.expected else "Deny" }}
-                        </span>
+                        <span class="badge {% if diff.case.expected %}allow{% else %}deny{% endif %}">{{ "Allow" if diff.case.expected else "Deny" }}</span>
                     </td>
-                    <td>
-                        <span class="badge {% if diff.candidate_allowed %}allow{% else %}deny{% endif %}">
-                            {{ "Allow" if diff.candidate_allowed else "Deny" }}
-                        </span>
+                    <td class="verdict-cell">
+                        <span class="badge {% if diff.candidate_allowed %}allow{% else %}deny{% endif %}">{{ "Allow" if diff.candidate_allowed else "Deny" }}</span>
                         {% if not diff.passed %}
-                            <span class="x-mark">❌</span>
+                            <span class="verdict fail"><svg class="icon sm" aria-hidden="true"><use href="/static/icons.svg#i-dismiss-circle-f"/></svg>Fails</span>
                         {% else %}
-                            <span class="check-mark">✅</span>
+                            <span class="verdict pass"><svg class="icon sm" aria-hidden="true"><use href="/static/icons.svg#i-checkmark-circle-f"/></svg>Passes</span>
                         {% endif %}
                     </td>
                     <td>
                         {% if diff.changed %}
                             {% if diff.current_allowed is not none %}
-                                <span class="badge {% if diff.current_allowed %}allow{% else %}deny{% endif %}">
-                                    {{ "Allow" if diff.current_allowed else "Deny" }}
-                                </span>
-                                ➔
-                                <span class="badge {% if diff.candidate_allowed %}allow{% else %}deny{% endif %}">
-                                    {{ "Allow" if diff.candidate_allowed else "Deny" }}
+                                <span class="change">
+                                <span class="badge {% if diff.current_allowed %}allow{% else %}deny{% endif %}">{{ "Allow" if diff.current_allowed else "Deny" }}</span>
+                                <span class="arrow" aria-label="becomes">&rarr;</span>
+                                <span class="badge {% if diff.candidate_allowed %}allow{% else %}deny{% endif %}">{{ "Allow" if diff.candidate_allowed else "Deny" }}</span>
                                 </span>
                             {% else %}
                                 <span class="badge neutral">New</span>
                             {% endif %}
                         {% else %}
-                            <span class="muted">—</span>
+                            <span class="muted">–</span>
                         {% endif %}
                     </td>
                 </tr>
@@ -95,24 +84,29 @@
     </script>
     {% endif %}
 
-    <div class="activation-panel">
+    <div class="activation-panel{% if summary.all_passed %} ready{% else %} blocked{% endif %}">
         {% if summary.all_passed %}
-            <p>All tests passed. The policy is safe to activate.</p>
+            <svg class="icon lg" aria-hidden="true"><use href="/static/icons.svg#i-shield-checkmark-f"/></svg>
+            <div class="activation-text">
+                <b>All tests passed.</b>
+                <span>The policy is safe to activate. Activating signs a new bundle and every connected PEP picks it up.</span>
+                <div id="activation-result"></div>
+            </div>
             <form hx-post="/policy/activate" hx-target="#activation-result">
                 <!-- We pass the source back down to activate it -->
                 <input type="hidden" name="source" id="activate-source-input">
                 <script>
                     document.getElementById('activate-source-input').value = document.getElementById('cedar-editor').value;
                 </script>
-                <button type="submit" class="btn success">Activate Policy</button>
+                <button type="submit" class="btn primary">Activate Policy</button>
             </form>
-            <div id="activation-result" style="margin-top: 1rem;"></div>
         {% else %}
-            <div class="alert danger">
-                Activation disabled: {{ summary.failed }} tests failed. 
-                A candidate bundle must pass the entire corpus to be activated (T-026).
+            <svg class="icon lg" aria-hidden="true"><use href="/static/icons.svg#i-lock-closed-f"/></svg>
+            <div class="activation-text">
+                <b>Activation disabled: {{ summary.failed }} tests failed.</b>
+                <span>A candidate bundle must pass the entire corpus to be activated (T-026). Filter to the failures above, fix the Cedar, and run the tests again.</span>
             </div>
-            <button class="btn success" disabled style="opacity: 0.5; cursor: not-allowed;">Activate Policy</button>
+            <button class="btn primary" disabled>Activate Policy</button>
         {% endif %}
     </div>
 {% endif %}

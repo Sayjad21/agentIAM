@@ -12,126 +12,218 @@
 {% endblock %}
 
 {% block content %}
-<div class="split-view">
-    <div class="editor-section">
-        <h2>Natural language</h2>
-        <p class="dim" style="margin-top:-0.4rem;">Compiled into an update of the current policy, then tested against the corpus. Uses the configured model; if it is unreachable or slow, an offline template compiler handles the demo's policy shapes.</p>
-        <form id="nl-form" hx-post="/policy/compile" hx-target="#results-container" hx-indicator="#loading-nl">
-            <textarea name="nl_source" id="nl-editor" spellcheck="false"
-                      placeholder="Contractors may read invoices but must never issue payments over 1000 taka."></textarea>
+<div class="policy">
+<div class="policy-split">
+    <div class="policy-side">
+        <section class="card nl-card" aria-labelledby="nl-title">
+            <h2 id="nl-title"><span class="step-no">1</span>Describe a rule</h2>
+            <p class="dim">Compiled into an update of the current policy, then tested against the corpus. Uses the configured model; if it is unreachable or slow, an offline template compiler handles the demo's policy shapes.</p>
+            <form id="nl-form" hx-post="/policy/compile" hx-target="#results-container" hx-indicator="#loading-nl">
+                <textarea name="nl_source" id="nl-editor" spellcheck="false" rows="3"
+                          placeholder="Contractors may read invoices but must never issue payments over 1000 taka."></textarea>
+                {% if examples %}
+                <div class="examples" role="group" aria-label="Example rules">
+                    <span class="dim">Try</span>
+                    {% for label, sentence in examples %}
+                    <button type="button" class="example" data-sentence="{{ sentence }}" title="{{ label }}">{{ sentence }}</button>
+                    {% endfor %}
+                </div>
+                {% endif %}
+                <div class="actions">
+                    <button type="submit" class="btn primary">
+                        <svg class="icon" aria-hidden="true"><use href="/static/icons.svg#i-play"/></svg>Compile &amp; test</button>
+                    <label class="switch" title="Skip the model and use the offline template compiler (no network needed)">
+                        <input type="checkbox" name="offline" value="1"><span class="track" aria-hidden="true"></span>Offline compiler
+                    </label>
+                    <span id="loading-nl" class="htmx-indicator"><span class="spinner" aria-hidden="true"></span>Compiling…</span>
+                </div>
+            </form>
+        </section>
 
-            <div class="actions">
-                <button type="submit" class="btn primary">Compile &amp; test</button>
-                <label class="dim" title="Skip the model and use the offline template compiler (no network needed)">
-                    <input type="checkbox" name="offline" value="1"> offline
-                </label>
-                <span id="loading-nl" class="htmx-indicator">Compiling…</span>
+        <section class="card bundles-card" id="bundle-history" aria-labelledby="bundles-title">
+            <div class="bundles-head">
+                <h2 id="bundles-title">Published bundles</h2>
+                {% if bundles %}<span class="badge neutral">{{ bundles | length }}</span>{% endif %}
             </div>
-        </form>
-    </div>
-
-    <div class="editor-section">
-        <h2>Cedar editor</h2>
-        <p class="dim" style="margin-top:-0.4rem;">The candidate bundle. Activation is refused unless every corpus case still passes.</p>
-        <form id="policy-form" hx-post="/policy/test" hx-target="#results-container" hx-indicator="#loading">
-            <div class="cedar-terminal">
-                <div class="cedar-terminal-header">
-                    <div class="cedar-terminal-meta">
-                        <span class="cedar-file-chip">📄 policy_bundle.cedar</span>
-                        <span class="cedar-version-chip">v3.2</span>
+            {% if not can_publish %}
+            <div class="alert warning">Publication is not configured on this control plane, so activating cannot reach
+                any PEP. It needs a database and a bundle-signing key (spec 05 §5.7.2).</div>
+            {% endif %}
+            {% if bundles %}
+            <p class="dim">The newest serial is what every connected PEP enforces. Rolling back publishes an
+                earlier bundle again under a new serial &mdash; a PEP refuses an old serial as a rollback attack.
+                Activating and rolling back both need a signed-in approver.</p>
+            <ol class="bundle-list">
+                {% for b in bundles %}
+                <li class="bundle{% if loop.first %} current{% endif %}">
+                    <span class="serial">#{{ b.serial }}</span>
+                    <div class="bundle-main">
+                        <div class="bundle-line"><b class="mono">{{ b.version }}</b>
+                            {% if loop.first %}<span class="badge allow">Enforced</span>{% endif %}</div>
+                        <div class="dim">{{ b.activated_by }} · {{ b.activated_at.strftime('%Y-%m-%d %H:%M:%S') }} UTC ·
+                            {% if b.source_serial %}rollback to {{ b.source_serial }}{% elif b.nl_digest %}English <span class="mono">{{ b.nl_digest }}</span>{% else %}Cedar{% endif %}</div>
                     </div>
-                    <button type="button" class="cedar-copy-btn" onclick="AgentIAM.copy(document.getElementById('cedar-editor').value, this)" title="Copy Cedar policy bundle">
-                        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                            <rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect>
-                            <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path>
-                        </svg>
-                        <span>Copy</span>
-                    </button>
-                </div>
-                <div class="cedar-terminal-body">
-                    <div class="cedar-gutter" id="cedar-gutter" aria-hidden="true">1</div>
-                    <textarea name="source" id="cedar-editor" spellcheck="false">{{ source }}</textarea>
-                </div>
-            </div>
+                    {% if not loop.first %}
+                    <form hx-post="/policy/republish" hx-target="#results-container" class="bundle-act">
+                        <input type="hidden" name="serial" value="{{ b.serial }}">
+                        <button type="submit" class="btn subtle sm">
+                            <svg class="icon sm" aria-hidden="true"><use href="/static/icons.svg#i-arrow-clockwise"/></svg>Roll back to this</button>
+                    </form>
+                    {% endif %}
+                </li>
+                {% endfor %}
+            </ol>
+            {% elif can_publish %}
+            <p class="dim">Nothing published yet.</p>
+            {% endif %}
+        </section>
+    </div>
 
-            <div class="actions" style="margin-top: 0.85rem;">
-                <button type="submit" class="btn primary">Run tests &amp; diff</button>
-                <span id="loading" class="htmx-indicator">Evaluating corpus…</span>
+    <section class="card editor-card" aria-labelledby="editor-title">
+        <h2 id="editor-title" class="sr-only">Cedar editor</h2>
+        <form id="policy-form" hx-post="/policy/test" hx-target="#results-container" hx-indicator="#loading">
+            <div class="code-editor">
+                <div class="editor-tabs">
+                    <span class="editor-tab"><svg class="icon sm" aria-hidden="true"><use href="/static/icons.svg#i-document-bullet-list"/></svg>policy_bundle.cedar<span class="dirty" id="dirty" title="Edited, not yet tested" hidden></span></span>
+                    <span class="editor-meta">{% if bundles %}Serial {{ bundles[0].serial }} · <span class="mono">{{ bundles[0].version }}</span>{% else %}Unpublished candidate{% endif %}</span>
+                    <div class="editor-tools">
+                        <button type="button" class="btn subtle sm" id="reset-editor" title="Discard edits and reload the policy this page opened with">
+                            <svg class="icon sm" aria-hidden="true"><use href="/static/icons.svg#i-arrow-clockwise"/></svg>Reset</button>
+                        <button type="button" class="btn subtle sm" id="copy-editor" title="Copy Cedar policy bundle">
+                            <svg class="icon sm" aria-hidden="true"><use href="/static/icons.svg#i-copy"/></svg>Copy</button>
+                        <button type="submit" class="btn primary sm" title="Evaluate against the corpus (Ctrl+Enter)">
+                            <svg class="icon sm" aria-hidden="true"><use href="/static/icons.svg#i-shield-checkmark"/></svg>Run tests &amp; diff</button>
+                    </div>
+                </div>
+                <div class="editor-body">
+                    <div class="gutter" id="cedar-gutter" aria-hidden="true">1</div>
+                    <div class="editor-surface">
+                        <pre class="highlight" id="cedar-highlight" aria-hidden="true"></pre>
+                        <textarea name="source" id="cedar-editor" spellcheck="false" wrap="off"
+                                  autocapitalize="off" autocomplete="off" aria-label="Cedar policy bundle">{{ source }}</textarea>
+                    </div>
+                </div>
+                <div class="editor-status">
+                    <span id="cursor-pos">Ln 1, Col 1</span>
+                    <span id="line-count"></span>
+                    <span id="loading" class="htmx-indicator"><span class="spinner" aria-hidden="true"></span>Evaluating corpus…</span>
+                    <span class="grow"></span>
+                    <span><span class="kbd">Ctrl</span>+<span class="kbd">Enter</span> to test</span>
+                    <span>Cedar</span>
+                </div>
             </div>
         </form>
-    </div>
+    </section>
 </div>
 
-<section class="results-section">
-    <h2>Evaluation results</h2>
+<section class="card results-card" aria-labelledby="results-title">
+    <div class="results-head"><h2 id="results-title">Evaluation results</h2></div>
     <div id="results-container">
-        <div class="empty">Compile a sentence or edit the Cedar, then run the tests to see the corpus diff.</div>
+        <div class="empty">
+            <svg class="icon xl" aria-hidden="true"><use href="/static/icons.svg#i-shield-task"/></svg>
+            <span>Compile a sentence or edit the Cedar, then run the tests to see the corpus diff.</span>
+        </div>
     </div>
 </section>
-
-<section class="results-section" id="bundle-history">
-    <h2>Published bundles</h2>
-    {% if not can_publish %}
-    <p class="dim">Publication is not configured on this control plane, so activating cannot reach
-        any PEP. It needs a database and a bundle-signing key (spec 05 §5.7.2).</p>
-    {% endif %}
-    {% if bundles %}
-    <p class="dim">The newest serial is what every connected PEP enforces. Rolling back publishes an
-        earlier bundle again under a new serial &mdash; a PEP refuses an old serial as a rollback attack.
-        Activating and rolling back both need a signed-in approver.</p>
-    <table class="grid">
-        <thead><tr><th>Serial</th><th>Version</th><th>Activated by</th><th>When</th><th>From</th><th></th></tr></thead>
-        <tbody>
-        {% for b in bundles %}
-        <tr>
-            <td class="mono">{{ b.serial }}</td>
-            <td class="mono">{{ b.version }}</td>
-            <td class="mono">{{ b.activated_by }}</td>
-            <td class="dim">{{ b.activated_at.strftime('%Y-%m-%d %H:%M:%S') }} UTC</td>
-            <td class="dim">{% if b.source_serial %}rollback to {{ b.source_serial }}{% elif b.nl_digest %}English <span class="mono">{{ b.nl_digest }}</span>{% else %}Cedar{% endif %}</td>
-            <td>{% if not loop.first %}
-                <form hx-post="/policy/republish" hx-target="#results-container" style="margin:0">
-                    <input type="hidden" name="serial" value="{{ b.serial }}">
-                    <button type="submit" class="btn">Roll back to this</button>
-                </form>
-            {% else %}<span class="dim">current</span>{% endif %}</td>
-        </tr>
-        {% endfor %}
-        </tbody>
-    </table>
-    {% elif can_publish %}
-    <p class="dim">Nothing published yet.</p>
-    {% endif %}
-</section>
+</div>
 
 <script>
-    function updateCedarGutter() {
-        const editor = document.getElementById('cedar-editor');
-        const gutter = document.getElementById('cedar-gutter');
-        if (!editor || !gutter) return;
-        const lines = editor.value.split('\n').length;
-        let numbers = '';
-        for (let i = 1; i <= Math.max(lines, 1); i++) {
-            numbers += i + '\n';
-        }
-        gutter.textContent = numbers;
-    }
+(() => {
+    const editor = document.getElementById('cedar-editor');
+    const gutter = document.getElementById('cedar-gutter');
+    const highlight = document.getElementById('cedar-highlight');
+    const dirty = document.getElementById('dirty');
+    const original = editor.value;
 
-    document.addEventListener('DOMContentLoaded', () => {
-        const editor = document.getElementById('cedar-editor');
-        const gutter = document.getElementById('cedar-gutter');
-        if (editor && gutter) {
-            updateCedarGutter();
-            editor.addEventListener('input', updateCedarGutter);
-            editor.addEventListener('scroll', () => {
-                gutter.scrollTop = editor.scrollTop;
-            });
+    // A small Cedar tokenizer for the highlight layer under the textarea. Text goes in
+    // through textContent on spans, never innerHTML, so a policy cannot inject markup.
+    const KEYWORDS = new Set(['permit', 'forbid', 'when', 'unless', 'if', 'then', 'else',
+        'in', 'has', 'like', 'is', 'true', 'false']);
+    const SCOPE = new Set(['principal', 'action', 'resource', 'context']);
+    const TOKEN = /(\/\/[^\n]*)|("(?:[^"\\\n]|\\.)*"?)|([A-Za-z_][A-Za-z0-9_]*(?:::[A-Za-z_][A-Za-z0-9_]*)*::(?=")?)|([A-Za-z_][A-Za-z0-9_]*)|(\d+(?:\.\d+)?)|(&&|\|\||==|!=|<=|>=|[<>!])/g;
+    function paint() {
+        const src = editor.value;
+        const out = document.createDocumentFragment();
+        let last = 0;
+        const add = (text, cls) => {
+            if (!text) return;
+            if (!cls) { out.append(text); return; }
+            const s = document.createElement('span'); s.className = cls; s.textContent = text; out.append(s);
+        };
+        for (const m of src.matchAll(TOKEN)) {
+            add(src.slice(last, m.index));
+            let cls = '';
+            if (m[1]) cls = 'tk-comment';
+            else if (m[2]) cls = 'tk-string';
+            else if (m[3]) cls = 'tk-entity';
+            else if (m[4]) cls = KEYWORDS.has(m[4]) ? 'tk-keyword' : SCOPE.has(m[4]) ? 'tk-scope' : (src[m.index + m[4].length] === '(' ? 'tk-call' : '');
+            else if (m[5]) cls = 'tk-number';
+            else if (m[6]) cls = 'tk-op';
+            add(m[0], cls);
+            last = m.index + m[0].length;
+        }
+        add(src.slice(last));
+        // A trailing newline in a <pre> collapses; keep the last line's height.
+        out.append('\n');
+        highlight.replaceChildren(out);
+    }
+    function lines() {
+        const n = Math.max(editor.value.split('\n').length, 1);
+        let numbers = '';
+        for (let i = 1; i <= n; i++) numbers += i + '\n';
+        gutter.textContent = numbers;
+        document.getElementById('line-count').textContent = n + (n === 1 ? ' line' : ' lines');
+    }
+    function cursor() {
+        const before = editor.value.slice(0, editor.selectionStart).split('\n');
+        document.getElementById('cursor-pos').textContent = `Ln ${before.length}, Col ${before[before.length - 1].length + 1}`;
+    }
+    function sync() {
+        gutter.scrollTop = editor.scrollTop;
+        highlight.scrollTop = editor.scrollTop;
+        highlight.scrollLeft = editor.scrollLeft;
+    }
+    function refresh() {
+        paint(); lines(); cursor(); sync();
+        dirty.hidden = editor.value === original;
+    }
+    window.updateCedarGutter = refresh;
+
+    editor.addEventListener('input', refresh);
+    editor.addEventListener('scroll', sync);
+    ['keyup', 'click', 'select'].forEach((e) => editor.addEventListener(e, cursor));
+    editor.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
+            e.preventDefault();
+            document.getElementById('policy-form').requestSubmit();
+        } else if (e.key === 'Tab' && !e.shiftKey) {
+            e.preventDefault();
+            editor.setRangeText('  ', editor.selectionStart, editor.selectionEnd, 'end');
+            refresh();
         }
     });
+    document.getElementById('copy-editor').addEventListener('click', (e) => AgentIAM.copy(editor.value, e.currentTarget));
+    document.getElementById('reset-editor').addEventListener('click', () => {
+        editor.value = original; refresh(); AgentIAM.toast('Editor reset to the policy this page opened with');
+    });
+    document.querySelectorAll('.example').forEach((b) => b.addEventListener('click', () => {
+        const nl = document.getElementById('nl-editor');
+        nl.value = b.dataset.sentence; nl.focus();
+    }));
+    document.getElementById('nl-editor').addEventListener('keydown', (e) => {
+        if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); document.getElementById('nl-form').requestSubmit(); }
+    });
 
-    // Also update gutter when HTMX swaps in new content
-    document.body.addEventListener('htmx:afterSwap', () => {
-        updateCedarGutter();
+    refresh();
+
+    // The compile response writes the generated policy into the editor; repaint after it.
+    // The swapped-in <script> that sets the editor runs after `afterSwap`, so repaint on settle.
+    document.body.addEventListener('htmx:afterSettle', refresh);
+    document.body.addEventListener('htmx:afterSwap', (evt) => {
+        refresh();
+        if (evt.detail.target && evt.detail.target.id === 'results-container') {
+            evt.detail.target.closest('.results-card').scrollIntoView({ behavior: AgentIAM.reduceMotion ? 'auto' : 'smooth', block: 'start' });
+        }
     });
 
     // HTMX 1.9 swaps only 2xx/3xx responses into the page, so every refusal the server explains
@@ -145,5 +237,6 @@
             evt.detail.isError = false;
         }
     });
+})();
 </script>
 {% endblock %}

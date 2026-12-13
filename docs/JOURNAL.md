@@ -4534,6 +4534,49 @@ spend, which is written in batches and read at teardown. The hijacked-gateway fi
 page are cited from `compromised-pep.md`, because no opponent has anything outside the gateway
 to test.
 
+### Console, 2026-12-08 · Redrawn in Fluent 2, page by page (ADR-100)
+
+The console read as a generated dashboard, and the tree, its strongest view, opened on an empty
+overlay. Spec 15 redrew it in six chunks, each ending with a Playwright pass at 1920×1080,
+1366×768 and 820 px, zero console errors and no sideways scroll, and the console's tests green.
+All nine pages, the sign-in and the palette are done; the last pass covered 30 page-size pairs
+with no error and no sideways scroll.
+
+What a page now does that it did not:
+
+- **The tree opens on the newest task and fits it to the canvas**, with cards that carry what
+  each agent may still spend, a docked authority pane, and the worst-case and hijack views.
+- **Approvals is an inbox**: a list and a reading pane, with the grant narrowed per scope and
+  per amount before approving, and a live countdown on each request.
+- **Policy is an editor**: Cedar with line numbers and highlighting, `Ctrl+Enter` to test, the
+  offline compiler's six sentences as one-click examples, and results that open on the
+  failures, each regression shown as *Deny → Allow*.
+- **Ctrl+K reaches records, not only pages**: recent tasks open their tree, agents their audit
+  trail, with decision and refusal counts.
+
+What the redraw found that was wrong underneath:
+
+- **The row-density switch never worked.** `ui.js` stamped every table with
+  `density-relaxed` on load, and that rule sat after the compact one, so 48 px rows won
+  whatever the toggle said. The global stamp is gone.
+- **Two personas wore one colour.** The avatar hue came from the name's length, and
+  "Tanvir Ahmed" and "Nusrat Jahan", an approver and a non-approver, are both twelve
+  characters. It is now Fluent's avatar palette by CRC-32 of the name, every colour checked
+  at 4.5:1 under white initials (`test_console_avatars.py`).
+- **The tree refused to draw a task whose principal only delegated.** `/v1/tree` is built from
+  audit records, so an ancestor that never called the PEP has no node, and the page stopped at
+  "No depth-0 node". Each node carries its token's block chain, so the missing ancestors are
+  known exactly; they are now drawn dashed, "made no calls", with no claim about their ceiling
+  (`test_tree_unseen_ancestors.py`).
+- **A rule for refused decisions marked passing policy tests red.** `tr:has(.badge.deny)` was
+  meant for decision grids and also caught every corpus case that expects Deny.
+- **The policy editor's highlighting went stale after a compile**, because htmx runs a swapped
+  script after `afterSwap`; it repaints on `afterSettle` too.
+
+What it did not change: no new dependency (the icon sprite is a vendored asset, ADR-100), no
+web font, no endpoint. `app.py` gained the offline compiler's example sentences in the policy
+page's context and one Jinja filter.
+
 ## What the numbers looked like at T-033
 
 The snapshot the entries above built up to, left as it was written rather than corrected in

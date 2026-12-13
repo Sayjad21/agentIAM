@@ -1,65 +1,80 @@
 {% extends "base.html" %}
 
 {% block title %}Sign in{% endblock %}
-{% block page_title %}Who is acting?{% endblock %}
-{% block page_sub %}Approving an escalation is an act by a person, so the server takes the approver from the session rather than from the request. Pick the name you are acting as.{% endblock %}
+{% block page_head %}{% endblock %}
 
 {% block content %}
-{#
-  Stated on the screen itself, not only in the code: this checks no credential. A demo
-  login that looks like a real one is worse than no login, because the next reader — or
-  the next deployment — has no way to tell which they are looking at.
-#}
-<p class="alert warn">
-    <strong>Demo sign-in — no password is checked.</strong>
-    This stands in for OIDC so the escalation queue can complete its own workflow without a
-    Keycloak realm. Configure <span class="mono">AGENTIAM_CONTROLPLANE_OIDC_ISSUER</span> and
-    this screen is replaced by the real one.
-</p>
+<div class="signin">
+<section class="signin-card" aria-labelledby="signin-title">
+    <div class="signin-brand">
+        <span class="brand-mark" aria-hidden="true"><svg class="icon" aria-hidden="true"><use href="/static/icons.svg#i-shield-checkmark-f"/></svg></span>
+        <span>AgentIAM</span>
+    </div>
+    <h1 id="signin-title">Who is acting?</h1>
+    <p class="signin-sub">Approving an escalation is an act by a person, so the server takes the approver from the session rather than from the request. Pick the name you are acting as.</p>
 
-{% if request.query_params.get('error') == 'unknown' %}
-<p class="alert danger">That is not one of the configured names. The session only ever holds
-    a persona this deployment published.</p>
-{% endif %}
+    {#
+      Stated on the screen itself, not only in the code: this checks no credential. A demo
+      login that looks like a real one is worse than no login, because the next reader — or
+      the next deployment — has no way to tell which they are looking at.
+    #}
+    <div class="alert warn signin-warn">
+        <svg class="icon sm" aria-hidden="true"><use href="/static/icons.svg#i-warning-f"/></svg>
+        <div><strong>Demo sign-in — no password is checked.</strong>
+        This stands in for OIDC so the escalation queue can complete its own workflow without a
+        Keycloak realm. Configure <span class="mono">AGENTIAM_CONTROLPLANE_OIDC_ISSUER</span> and
+        this screen is replaced by the real one.</div>
+    </div>
 
-<div class="personas">
-    {% for p in personas %}
-    {# One form per card rather than one form with radio buttons: the identity being adopted
-       is then the submit button's own value, so there is no state to get out of step with
-       what was clicked. POST, because a link that changes who you are is prefetchable. #}
-    <form class="persona{% if p.principal_id == current %} current{% endif %}"
-          method="post" action="/auth/signin">
-        <input type="hidden" name="principal_id" value="{{ p.principal_id }}">
-        <input type="hidden" name="next" value="{{ next_url }}">
-        <div class="persona-head">
-            <span class="persona-avatar" aria-hidden="true">{{ p.display_name[0] }}</span>
-            <div>
-                <div class="persona-name">{{ p.display_name }}</div>
-                <div class="persona-title">{{ p.title or '—' }}</div>
-            </div>
-        </div>
-        <div class="persona-id mono">{{ p.principal_id }}</div>
-        {#
-          Labelled, not filtered. Signing in as a non-approver has to be possible: the 403
-          it produces comes from `escalations_api` checking the allowlist, which is the
-          check worth demonstrating. A picker that only offered approvers would prove
-          nothing about who is allowed to approve.
-        #}
-        {% if p.is_approver %}
-        <div class="persona-role can">may approve escalations</div>
-        {% else %}
-        <div class="persona-role cannot">not on the approver allowlist — approving returns 403</div>
-        {% endif %}
-        <button type="submit" class="btn primary">
-            {% if p.principal_id == current %}Signed in{% else %}Act as {{ p.display_name.split()[0] }}{% endif %}
-        </button>
-    </form>
-    {% endfor %}
+    {% if request.query_params.get('error') == 'unknown' %}
+    <p class="alert danger">That is not one of the configured names. The session only ever holds
+        a persona this deployment published.</p>
+    {% endif %}
+
+    <ul class="personas" role="list">
+        {% for p in personas %}
+        {% set initials = p.display_name[:1] | upper ~ ((p.display_name.split(' ')[1][:1] if ' ' in p.display_name else '') | upper) %}
+        <li>
+        {# One form per card rather than one form with radio buttons: the identity being adopted
+           is then the submit button's own value, so there is no state to get out of step with
+           what was clicked. POST, because a link that changes who you are is prefetchable. #}
+        <form class="persona{% if p.principal_id == current %} current{% endif %}"
+              method="post" action="/auth/signin">
+            <input type="hidden" name="principal_id" value="{{ p.principal_id }}">
+            <input type="hidden" name="next" value="{{ next_url }}">
+            <button type="submit" class="persona-btn">
+                <span class="avatar lg" style="--avatar: {{ p.display_name | avatar_colour }}" aria-hidden="true">{{ initials }}</span>
+                <span class="persona-text">
+                    <span class="persona-name">{{ p.display_name }}</span>
+                    <span class="persona-title">{{ p.title or '—' }}</span>
+                    {#
+                      Labelled, not filtered. Signing in as a non-approver has to be possible: the 403
+                      it produces comes from `escalations_api` checking the allowlist, which is the
+                      check worth demonstrating. A picker that only offered approvers would prove
+                      nothing about who is allowed to approve.
+                    #}
+                    {% if p.is_approver %}
+                    <span class="persona-role can"><svg class="icon sm" aria-hidden="true"><use href="/static/icons.svg#i-checkmark-circle-f"/></svg>may approve escalations</span>
+                    {% else %}
+                    <span class="persona-role cannot"><svg class="icon sm" aria-hidden="true"><use href="/static/icons.svg#i-lock-closed"/></svg>not on the approver allowlist — approving returns 403</span>
+                    {% endif %}
+                    <span class="persona-id mono">{{ p.principal_id }}</span>
+                </span>
+                <span class="persona-go">
+                    {% if p.principal_id == current %}<span class="badge brand">Signed in</span>{% else %}<span class="act">Act as {{ p.display_name.split()[0] }}</span>{% endif %}
+                    <svg class="icon sm" aria-hidden="true"><use href="/static/icons.svg#i-chevron-right"/></svg>
+                </span>
+            </button>
+        </form>
+        </li>
+        {% endfor %}
+    </ul>
+
+    <p class="signin-foot">
+        Two browsers, or one plus a private window, hold two of these at once — which is what
+        the escalation flow needs: one person asks, a different person approves, and the ledger
+        records both.
+    </p>
+</section>
 </div>
-
-<p class="dim small" style="margin-top:1.4rem">
-    Two browsers, or one plus a private window, hold two of these at once — which is what
-    the escalation flow needs: one person asks, a different person approves, and the ledger
-    records both.
-</p>
 {% endblock %}

@@ -2,66 +2,71 @@
 
 {% block title %}Live decisions{% endblock %}
 {% block page_title %}Live decisions{% endblock %}
-{% block page_sub %}Every authorization decision as it happens. A refusal names the caveat that caused it — click any row to open the full record.{% endblock %}
+{% block page_sub %}Every authorization decision at the enforcement point, as it happens. A refusal names the caveat that caused it. Select a row for the full record.{% endblock %}
+{% block page_actions %}
+<button class="btn" id="verify-btn" type="button" title="Recomputes every record's hash link on the server: an edited row breaks the chain.">
+    <svg class="icon" aria-hidden="true"><use href="/static/icons.svg#i-shield-checkmark"/></svg>Verify chain</button>
+{% endblock %}
+
+{% block commandbar %}
+{# The filters are links and a GET form: applied server-side, in SQL, because the audit
+   chain grows without bound and filtering in the browser would mean shipping all of it. #}
+<form class="commandbar" method="get" action="/decisions" id="filters">
+    <div class="pivot" role="tablist" aria-label="Outcome">
+        {% for value, label in [('', 'All'), ('allow', 'Allowed'), ('deny', 'Refused'), ('escalate', 'Escalated')] %}
+        <button type="submit" name="outcome" value="{{ value }}" role="tab"
+                aria-selected="{{ 'true' if (outcome or '') == value else 'false' }}">{{ label }}</button>
+        {% endfor %}
+    </div>
+    <span class="divider" aria-hidden="true"></span>
+    <label class="field-inline">
+        <svg class="icon sm" aria-hidden="true"><use href="/static/icons.svg#i-person"/></svg>
+        <input id="agent_id" name="agent_id" value="{{ agent_id }}" placeholder="Agent, e.g. agt-payer" aria-label="Agent">
+    </label>
+    <label class="field-inline">
+        <svg class="icon sm" aria-hidden="true"><use href="/static/icons.svg#i-key"/></svg>
+        <input id="scope" name="scope" value="{{ scope }}" placeholder="Scope, e.g. payment:initiate" aria-label="Scope">
+    </label>
+    <input type="hidden" name="outcome" value="{{ outcome }}" id="outcome" disabled>
+    <button type="submit" class="btn subtle" id="apply">
+        <svg class="icon" aria-hidden="true"><use href="/static/icons.svg#i-filter"/></svg>Apply</button>
+    {% if outcome or agent_id or scope %}
+    <a class="btn subtle" href="/decisions"><svg class="icon" aria-hidden="true"><use href="/static/icons.svg#i-dismiss"/></svg>Clear</a>
+    {% endif %}
+    <span class="push status-chip" id="live"><span class="dot" id="dot"></span><span id="state">Connecting…</span></span>
+    <span class="count-label" id="count"></span>
+    <span class="divider" aria-hidden="true"></span>
+    <button type="button" class="btn subtle icon-only" id="density" title="Row height" aria-label="Toggle row height">
+        <svg class="icon" aria-hidden="true"><use href="/static/icons.svg#i-data-bar-vertical"/></svg></button>
+</form>
+{% endblock %}
 
 {% block content %}
-<form class="filters" method="get" action="/decisions">
-    <div>
-        <label for="outcome">Outcome</label>
-        <select id="outcome" name="outcome">
-            <option value=""{% if not outcome %} selected{% endif %}>All</option>
-            <option value="allow"{% if outcome == 'allow' %} selected{% endif %}>Allow</option>
-            <option value="deny"{% if outcome == 'deny' %} selected{% endif %}>Deny</option>
-            <option value="escalate"{% if outcome == 'escalate' %} selected{% endif %}>Escalate</option>
-        </select>
-    </div>
-    <div>
-        <label for="agent_id">Agent</label>
-        <input id="agent_id" name="agent_id" value="{{ agent_id }}" placeholder="agt-1">
-    </div>
-    <div>
-        <label for="scope">Scope</label>
-        <input id="scope" name="scope" value="{{ scope }}" placeholder="payment:initiate">
-    </div>
-    <button type="submit" class="primary">Apply</button>
-</form>
-
 {# The chain check lives beside the feed it vouches for: the rows below are the ledger, and
    this is the one-click proof that none of them has been edited since it was written. #}
-<div class="verify-row" style="display:flex; align-items:center; gap:1rem; flex-wrap:wrap; margin-bottom:1rem;">
-    <button class="secondary" id="verify-btn" type="button">Verify chain</button>
-    <span class="dim">Recomputes every record's hash link, server-side — an edited row breaks the chain.</span>
-    <div class="invariant" id="verify-banner" style="display:none; flex-basis:100%;">
-        <span class="lamp"></span>
-        <span class="verdict" id="verify-verdict"></span>
-        <span class="meta" id="verify-meta"></span>
-    </div>
+<div class="invariant" id="verify-banner" hidden>
+    <span class="lamp"></span>
+    <span class="verdict" id="verify-verdict"></span>
+    <span class="meta" id="verify-meta"></span>
 </div>
 
-<div class="status">
-    <span class="dot" id="dot"></span><span id="state">connecting…</span>
-    <span id="count"></span>
-    <span style="margin-left:auto">click a row to inspect · <span class="kbd">Esc</span> to close</span>
-    <div style="margin-left:auto; display:flex; align-items:center; gap:0.6rem;">
-        <span class="dim">Density:</span>
-        <button type="button" class="btn small ghost" onclick="AgentIAM.setDensity('compact')">Compact</button>
-        <button type="button" class="btn small ghost" onclick="AgentIAM.setDensity('relaxed')">Relaxed</button>
-        <span class="dim" style="margin-left:0.5rem;">click a row to inspect · <span class="kbd">Esc</span> to close</span>
+<div class="card grid-card">
+    <div class="table-wrap">
+        <table class="grid decisions-grid">
+            <thead>
+            <tr>
+                <th>Time</th><th>Outcome</th><th>Agent</th><th>On behalf of</th><th>Scope</th>
+                <th>Tool</th><th>Why</th><th class="num">Took</th>
+            </tr>
+            </thead>
+            <tbody id="rows"></tbody>
+        </table>
+        <div class="empty" id="empty">
+            <svg class="icon xl" aria-hidden="true"><use href="/static/icons.svg#i-task-list-ltr"/></svg>
+            <span>Waiting for the first decision…</span>
+        </div>
     </div>
 </div>
-
-<div class="table-wrap">
-    <table>
-        <thead>
-        <tr>
-            <th>Time</th><th>Outcome</th><th>Agent</th><th>Principal</th><th>Scope</th>
-            <th>Tool</th><th>Why</th><th>Latency</th>
-        </tr>
-        </thead>
-        <tbody id="rows"></tbody>
-    </table>
-</div>
-<div class="empty" id="empty">Waiting for the first decision…</div>
 
 {# The record inspector. A decision has ~16 fields and the table shows seven of them;
    the rest are what an operator actually needs when a refusal is disputed, so they open
@@ -71,12 +76,13 @@
     <div class="drawer-head">
         <span class="title">Decision</span>
         <span id="d-outcome"></span>
-        <button type="button" class="close" aria-label="Close">&times;</button>
+        <button type="button" class="close" aria-label="Close" title="Close (Esc)">
+            <svg class="icon" aria-hidden="true"><use href="/static/icons.svg#i-dismiss"/></svg></button>
     </div>
     <div class="drawer-body">
         <div class="drawer-section">
             <h3>Why</h3>
-            <div id="d-why" class="small" style="color:var(--text-2); line-height:1.6"></div>
+            <div id="d-why" class="why-text"></div>
         </div>
         <div class="drawer-section">
             <h3>Subject</h3>
@@ -93,9 +99,12 @@
         <div class="drawer-section">
             <h3>Record</h3>
             <dl class="kv" id="d-record"></dl>
-            <div style="margin-top:0.9rem">
-                <a class="btn" id="d-trace" href="/audit">Trace in audit &rarr;</a>
-            </div>
+        </div>
+        <div class="drawer-actions">
+            <a class="btn primary" id="d-trace" href="/audit">
+                <svg class="icon" aria-hidden="true"><use href="/static/icons.svg#i-history"/></svg>Trace in audit</a>
+            <a class="btn" id="d-tree" href="/identity-tree">
+                <svg class="icon" aria-hidden="true"><use href="/static/icons.svg#i-organization"/></svg>Open the tree</a>
         </div>
     </div>
 </aside>
@@ -112,10 +121,33 @@ const params = new URLSearchParams();
 
 const rows = document.getElementById("rows");
 const empty = document.getElementById("empty");
-const dot = document.getElementById("dot");
+const live = document.getElementById("live");
 const state = document.getElementById("state");
 const count = document.getElementById("count");
 let total = 0;
+
+// The Apply button keeps the current outcome tab; the tab buttons send their own.
+// Enter in a text field would otherwise press the first submit button, the "All" tab.
+document.getElementById("apply").addEventListener("click", () => {
+    document.getElementById("outcome").disabled = false;
+});
+for (const input of document.querySelectorAll("#filters input[type=text], #filters input:not([type])")) {
+    input.addEventListener("keydown", (e) => {
+        if (e.key !== "Enter") return;
+        e.preventDefault();
+        document.getElementById("apply").click();
+    });
+}
+
+const table = document.querySelector(".decisions-grid");
+let compact = false;
+try { compact = localStorage.getItem("agentiam_rows") === "compact"; } catch (e) { /* private window */ }
+table.classList.toggle("density-compact", compact);
+document.getElementById("density").addEventListener("click", () => {
+    compact = !compact;
+    table.classList.toggle("density-compact", compact);
+    try { localStorage.setItem("agentiam_rows", compact ? "compact" : "relaxed"); } catch (e) { /* ignore */ }
+});
 
 const inspector = AgentIAM.drawer(
     document.getElementById("drawer"),
@@ -125,9 +157,10 @@ const inspector = AgentIAM.drawer(
 // page stutters, which on stage reads as the product being slow.
 const MAX_ROWS = 200;
 
-function cell(text) {
+function cell(text, cls) {
     const td = document.createElement("td");
     td.textContent = text ?? "";
+    if (cls) td.className = cls;
     return td;
 }
 
@@ -141,6 +174,11 @@ function principalCell(id) {
         td.textContent = "—";
     }
     return td;
+}
+
+function setLive(text, cls) {
+    live.className = "push status-chip " + cls;
+    state.textContent = text;
 }
 
 function inspect(d, tr) {
@@ -196,33 +234,36 @@ function inspect(d, tr) {
     trace.href = d.task_id
         ? "/audit?task_id=" + encodeURIComponent(d.task_id)
         : (d.decision_id ? "/audit?decision_id=" + encodeURIComponent(d.decision_id) : "/audit");
+    const tree = document.getElementById("d-tree");
+    tree.href = d.task_id ? "/identity-tree?task_id=" + encodeURIComponent(d.task_id) : "/identity-tree";
 
     inspector.open();
 }
 
 function render(d, isNew) {
     const tr = document.createElement("tr");
-    tr.className = "hit" + (isNew ? " new" : "");
     const isDeny = (d.outcome || "").toLowerCase() === "deny";
     tr.className = "hit" + (isNew ? " new" : "") + (isDeny ? " row-deny" : "");
     tr.title = "Open the full decision record";
+    tr.tabIndex = 0;
 
-    const time = document.createElement("td");
-    time.className = "mono";
-    time.textContent = (d.timestamp || "").replace("T", " ").slice(11, 23);
+    const when = new Date(d.timestamp);
+    const time = cell(isNaN(when) ? "" : when.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false })
+        + "." + String(when.getMilliseconds()).padStart(3, "0"), "time");
+    time.title = d.timestamp || "";
     tr.appendChild(time);
 
     const out = document.createElement("td");
     out.appendChild(AgentIAM.pill(d.outcome));
     tr.appendChild(out);
 
-    tr.appendChild(cell(d.agent_id));
+    tr.appendChild(cell(d.agent_id, "agent"));
     // The human the call was made on behalf of, beside the agent that made it: the feed
     // lists actions, so this is where "which action was initiated by which user" is read
     // off a row rather than reconstructed by opening each record in turn.
     tr.appendChild(principalCell(d.principal_id));
-    const scope = cell(d.scope); scope.className = "mono"; tr.appendChild(scope);
-    const tool = cell(d.tool_id); tool.className = "mono"; tr.appendChild(tool);
+    tr.appendChild(cell(d.scope, "mono"));
+    tr.appendChild(cell(d.tool_id, "mono dim-cell"));
 
     // T-046's point: the refusal explains itself inline, naming the exact caveat, rather
     // than saying "denied by policy".
@@ -235,21 +276,21 @@ function render(d, isNew) {
             + (d.failing_caveat_block !== null ? " @" + d.failing_caveat_block : "");
         why.appendChild(tag);
     }
-    why.appendChild(document.createTextNode(d.explanation || d.reason_code || ""));
+    why.appendChild(document.createTextNode(d.outcome === "allow" ? "–" : (d.explanation || d.reason_code || "")));
     tr.appendChild(why);
 
-    const lat = cell(d.latency_us ? (d.latency_us / 1000).toFixed(2) + " ms" : "");
-    lat.className = "mono";
-    tr.appendChild(lat);
+    tr.appendChild(cell(d.latency_us ? (d.latency_us / 1000).toFixed(2) + " ms" : "", "num"));
 
     tr.addEventListener("click", () => inspect(d, tr));
+    tr.addEventListener("keydown", (e) => { if (e.key === "Enter") inspect(d, tr); });
 
     rows.prepend(tr);
     while (rows.children.length > MAX_ROWS) rows.lastChild.remove();
 
     total += 1;
-    count.textContent = "· " + total + " decision" + (total === 1 ? "" : "s");
-    empty.style.display = "none";
+    count.textContent = total.toLocaleString() + " decision" + (total === 1 ? "" : "s")
+        + (total > MAX_ROWS ? " · newest " + MAX_ROWS + " shown" : "");
+    empty.hidden = true;
 }
 
 {% if streaming %}
@@ -258,29 +299,27 @@ const source = new EventSource("/v1/decisions/stream?" + params.toString());
 source.addEventListener("snapshot", (e) => {
     // Oldest first from the server, so render in order and let each `prepend` invert it.
     for (const d of JSON.parse(e.data)) render(d, false);
-    dot.className = "dot live";
-    state.textContent = "live";
+    setLive("Live", "live");
+    if (!total) empty.querySelector("span").textContent = "No decisions match these filters yet.";
 });
 source.addEventListener("decision", (e) => render(JSON.parse(e.data), true));
-source.addEventListener("heartbeat", () => { dot.className = "dot live"; state.textContent = "live"; });
+source.addEventListener("heartbeat", () => setLive("Live", "live"));
 source.onerror = () => {
     // EventSource reconnects on its own; say so rather than implying the feed is gone.
-    dot.className = "dot down";
-    state.textContent = "reconnecting…";
+    setLive("Reconnecting…", "down");
 };
 {% else %}
-dot.className = "dot down";
-state.textContent = "no database configured — streaming disabled";
-empty.textContent = "The control plane was started without a database, so there is nothing to stream.";
+setLive("No database", "down");
+empty.querySelector("span").textContent = "The control plane was started without a database, so there is nothing to stream.";
 {% endif %}
 
 document.getElementById("verify-btn").addEventListener("click", async () => {
     const banner = document.getElementById("verify-banner");
     const verdict = document.getElementById("verify-verdict");
     const meta = document.getElementById("verify-meta");
-    banner.style.display = "flex";
+    banner.hidden = false;
     banner.className = "invariant";
-    verdict.textContent = "verifying…";
+    verdict.textContent = "Verifying the chain…";
     meta.textContent = "";
 
     try {
@@ -288,14 +327,15 @@ document.getElementById("verify-btn").addEventListener("click", async () => {
         const data = await resp.json();
         banner.className = "invariant " + (data.ok ? "ok" : "bad");
         verdict.textContent = data.ok
-            ? "chain intact"
-            : "chain broken at seq " + data.first_bad_seq;
+            ? "Chain intact: no record has been edited, removed or reordered"
+            : "Chain broken at seq " + data.first_bad_seq;
         meta.textContent = data.ok
-            ? data.checked + " record(s) verified"
+            ? data.checked.toLocaleString() + " record(s) verified"
             : data.detail;
+        AgentIAM.toast(data.ok ? "Audit chain verified" : "Audit chain broken", data.ok ? "ok" : "bad");
     } catch (err) {
         banner.className = "invariant bad";
-        verdict.textContent = "could not verify";
+        verdict.textContent = "Could not verify";
         meta.textContent = String(err);
     }
 });

@@ -2,83 +2,33 @@
 
 {% block title %}Budgets &amp; leases{% endblock %}
 {% block page_title %}Budgets &amp; leases{% endblock %}
-{% block page_sub %}Spend against each mandate&#39;s pool, how much of it is out on lease, and whether the ledger&#39;s invariants still hold.{% endblock %}
-
-{% block head_extra %}
-<style>
-    /* The invariant, written out under each pool with its own numbers substituted in.
-       The bar above it is the same statement drawn; having both means a judge can check
-       the picture against the arithmetic without being asked to trust either. */
-    .equation {
-        margin-top: 0.7rem;
-        padding-top: 0.6rem;
-        border-top: 1px solid var(--line-soft);
-        font-family: var(--font-mono);
-        font-size: 0.74rem;
-        color: var(--text-3);
-        font-variant-numeric: tabular-nums;
-    }
-    .equation b { color: var(--text-2); font-weight: 500; }
-    .equation .eq { color: var(--text-4); }
-
-    /* BC-03: each PEP login against its share. The track's right edge *is* the share — the
-       line a hijacked PEP cannot draw past — so it is drawn as a hard rule, not a fade. */
-    .shares { margin-top: 0.8rem; display: grid; gap: 0.45rem; }
-    .shares-head { font-size: 0.74rem; color: var(--text-3); }
-    .share-row {
-        display: grid;
-        grid-template-columns: minmax(8rem, 12rem) 1fr;
-        gap: 0.75rem;
-        align-items: center;
-        font-size: 0.78rem;
-    }
-    .share-who { font-family: var(--font-mono); color: var(--text-2); overflow-wrap: anywhere; }
-    .share-track {
-        position: relative;
-        height: 10px;
-        background: var(--line-soft);
-        border-right: 2px solid var(--escalate);
-        border-radius: 2px 0 0 2px;
-    }
-    .share-drawn { position: absolute; inset: 0 auto 0 0; background: #38BDF8; }
-    .share-lease {
-        position: absolute;
-        top: -3px;
-        bottom: -3px;
-        width: 2px;
-        background: var(--text);
-    }
-    .share-text {
-        grid-column: 2;
-        font-size: 0.72rem;
-        color: var(--text-3);
-        font-variant-numeric: tabular-nums;
-    }
-</style>
-{% endblock %}
+{% block page_sub %}Each mandate&#39;s pool: what is spent, what is out on lease to an enforcement point, what is handed to sub-tasks, and whether the ledger&#39;s invariants still hold.{% endblock %}
 
 {% block content %}
-<div class="invariant" id="banner">
-    <span class="lamp"></span>
-    <span class="verdict" id="verdict">checking…</span>
-    <span class="meta" id="checkmeta"></span>
-</div>
+<div class="budgets">
+    <div class="invariant" id="banner">
+        <span class="lamp"></span>
+        <span class="verdict" id="verdict">Checking the ledger…</span>
+        <span class="meta" id="checkmeta"></span>
+    </div>
 
-<div class="stats">
-    <div class="stat"><div class="label">Pools</div><div class="value" id="pools">–</div></div>
-    <div class="stat"><div class="label">Active leases</div><div class="value" id="leases">–</div></div>
-    <div class="stat"><div class="label">Top-ups / min</div><div class="value" id="topups">–</div></div>
-    <div class="stat"><div class="label">Lease utilization</div><div class="value" id="util">–</div></div>
-</div>
+    <div class="stats">
+        <div class="stat"><div class="label">Pools</div><div class="value" id="pools">–</div></div>
+        <div class="stat"><div class="label">Active leases</div><div class="value" id="leases">–</div></div>
+        <div class="stat"><div class="label">Lease top-ups per minute</div><div class="value" id="topups">–</div></div>
+        <div class="stat" title="Of everything leased out, the share already settled as spend"><div class="label">Lease utilization</div><div class="value" id="util">–</div></div>
+    </div>
 
-<section>
     <div class="section-head">
         <h2>Pools</h2>
-        <span class="aside">committed + leased + allocated + available = total</span>
+        <span class="aside">spent + on lease + given to sub-tasks + available = total</span>
     </div>
-    <div id="pools-list"></div>
-    <div class="empty" id="empty">No budget pools yet.</div>
-</section>
+    <div id="pools-list" class="pool-cards"><div class="card"><div class="skeleton-row"></div></div></div>
+    <div class="empty card" id="empty" hidden>
+        <svg class="icon xl" aria-hidden="true"><use href="/static/icons.svg#i-wallet"/></svg>
+        <span>No budget pools yet. Approving a task on the Run page creates one.</span>
+    </div>
+</div>
 {% endblock %}
 
 {% block scripts %}
@@ -91,76 +41,79 @@ const REFRESH_MS = 3000;
 const fmt = (s) => Number(s).toLocaleString(undefined, { maximumFractionDigits: 4 });
 // Taka with a dollar equivalent for the spend dimension only — a count of tool calls or rows
 // read is not money and must not grow a "$" beside it.
-const amount = (g, s) => g.dimension === "spend_bdt" ? AgentIAM.bdt(s) : fmt(s);
+const isMoney = (g) => g.dimension === "spend_bdt";
+const amount = (g, s) => isMoney(g) ? AgentIAM.bdt(s) : fmt(s);
+const taka = (g, s) => isMoney(g) ? "৳" + fmt(s) : fmt(s);
 const pct = (s) => (Number(s) * 100).toFixed(1) + "%";
 
-function seg(g, cls, value, title) {
-    const width = Number(g.total) > 0 ? (Number(value) / Number(g.total)) * 100 : 0;
-    if (width <= 0) return null;
-    const d = document.createElement("div");
-    d.className = cls;
-    d.style.width = width + "%";
-    d.title = title + ": " + amount(g, value);
-    return d;
+function el(tag, cls, text) {
+    const e = document.createElement(tag);
+    if (cls) e.className = cls;
+    if (text !== undefined) e.textContent = text;
+    return e;
 }
 
-function legendKey(varName, text) {
-    const span = document.createElement("span");
-    const key = document.createElement("span");
-    key.className = "key";
-    key.style.background = varName;
-    span.append(key, document.createTextNode(text));
-    return span;
-}
+// The four parts in the brand ramp, never the outcome colours: a red slice here would read
+// as "denied" to anyone who has just watched the decision feed, when it only means "spent".
+const PARTS = [
+    ["committed", "Spent"],
+    ["leased", "On lease to a PEP"],
+    ["allocated", "Given to sub-tasks"],
+    ["available", "Available"],
+];
 
 function renderPool(g) {
-    const card = document.createElement("div");
-    card.className = "pool";
+    const card = el("article", "card pool-card");
 
-    const head = document.createElement("div");
-    head.className = "pool-head";
-    const who = document.createElement("span");
-    who.className = "who mono";
-    who.textContent = g.mandate_id;
-    const dim = document.createElement("span");
-    dim.className = "dim";
-    dim.textContent = g.dimension + " · " + amount(g, g.committed) + " of " + amount(g, g.total)
-        + " spent (" + pct(g.spend_fraction) + ")";
-    head.append(who, dim);
+    const head = el("div", "pool-card-head");
+    const name = el("div", "pool-name");
+    name.append(el("h3", "", "Mandate " + g.mandate_id.slice(0, 8)), AgentIAM.copyChip(g.mandate_id));
+    const dim = el("span", "badge " + (isMoney(g) ? "brand" : "neutral"), isMoney(g) ? "Money · BDT" : g.dimension);
+    head.append(name, dim);
     card.appendChild(head);
 
-    // The four segments are drawn in the neutral ramp, never in the outcome colours: a
-    // red slice here would be read as "denied" by anyone who has just watched the
-    // decision feed, when it only ever meant "already spent".
-    const bar = document.createElement("div");
-    bar.className = "bar";
-    for (const s of [
-        seg(g, "seg-committed", g.committed, "committed"),
-        seg(g, "seg-leased", g.leased, "leased"),
-        seg(g, "seg-allocated", g.allocated, "allocated to children"),
-    ]) if (s) bar.appendChild(s);
+    const figure = el("div", "pool-figure");
+    const big = el("span", "big num", taka(g, g.available));
+    figure.append(big, el("span", "of", "available of " + amount(g, g.total) + " · " + pct(g.spend_fraction) + " spent"));
+    card.appendChild(figure);
+
+    const bar = el("div", "bar");
+    bar.setAttribute("role", "img");
+    bar.setAttribute("aria-label", PARTS.map(([k, label]) => label + " " + amount(g, g[k])).join(", "));
+    for (const [k, label] of PARTS) {
+        const v = Number(g[k] || 0);
+        if (v <= 0) continue;
+        const s = el("span", "seg " + k);
+        s.style.flexGrow = String(v);
+        s.title = label + ": " + amount(g, v);
+        bar.appendChild(s);
+    }
     card.appendChild(bar);
 
-    const legend = document.createElement("div");
-    legend.className = "legend";
-    legend.append(
-        legendKey("#0284C7", "committed " + amount(g, g.committed)),
-        legendKey("#38BDF8", "leased " + amount(g, g.leased)),
-        legendKey("#94A3B8", "allocated " + amount(g, g.allocated)),
-        legendKey("var(--surface-subtle)", "available " + amount(g, g.available)),
-    );
-    const leases = document.createElement("span");
-    leases.textContent = g.active_leases + " active lease(s), " + pct(g.lease_utilization) + " of held spent";
-    legend.appendChild(leases);
-    card.appendChild(legend);
+    const parts = el("dl", "pool-parts");
+    for (const [k, label] of PARTS) {
+        const item = el("div");
+        const dt = el("dt");
+        dt.append(el("i", "sw " + k), label);
+        const dd = el("dd", "", taka(g, g[k]));
+        if (isMoney(g)) dd.appendChild(el("small", "", AgentIAM.bdt(g[k]).split(" ")[1].replace(/[()]/g, "")));
+        if (k === "leased") dd.appendChild(el("small", "", g.active_leases + " active lease" + (g.active_leases === 1 ? "" : "s")
+            + " · " + pct(g.lease_utilization) + " of it spent"));
+        item.append(dt, dd);
+        parts.appendChild(item);
+    }
+    card.appendChild(parts);
 
-    const eq = document.createElement("div");
-    eq.className = "equation";
-    eq.innerHTML =
-        "<b>" + fmt(g.committed) + "</b> <span class='eq'>+</span> <b>" + fmt(g.leased) + "</b>"
-      + " <span class='eq'>+</span> <b>" + fmt(g.allocated) + "</b>"
-      + " <span class='eq'>+</span> <b>" + fmt(g.available) + "</b>"
-      + " <span class='eq'>=</span> <b>" + fmt(g.total) + "</b>";
+    // The invariant, written out with this pool's own numbers. The bar above is the same
+    // statement drawn; having both means a judge can check the picture against the
+    // arithmetic without being asked to trust either.
+    const eq = el("div", "equation");
+    eq.appendChild(el("span", "eq-label", "Ledger identity"));
+    const sum = el("span", "eq-sum");
+    [g.committed, "+", g.leased, "+", g.allocated, "+", g.available, "=", g.total].forEach((x) => {
+        sum.appendChild(typeof x === "string" && !/\d/.test(x) ? el("span", "op", x) : el("b", "", fmt(x)));
+    });
+    eq.appendChild(sum);
     card.appendChild(eq);
 
     const shares = renderShares(g);
@@ -175,49 +128,40 @@ function windowText(seconds) {
     return seconds + " s";
 }
 
-// Spec 04 §18.3: one row per database login that drew from this pool in the window. The
-// fill is what it has drawn; the bar ends at its share; the tick is the lease it holds now.
+// BC-03, spec 04 §18.3: one row per database login that drew from this pool in the window.
+// The fill is what it has drawn; the track ends at its share — the line a hijacked PEP
+// cannot draw past, drawn as a hard rule — and the tick is the lease it holds now.
 function renderShares(g) {
     if (!g.logins || !g.logins.length) return null;
-    const box = document.createElement("div");
-    box.className = "shares";
-    const head = document.createElement("div");
-    head.className = "shares-head";
-    head.textContent = "Each PEP login's share: at most " + amount(g, g.share)
-        + " drawn per " + windowText(g.share_window_seconds)
-        + ", enforced by the ledger whatever the PEP asks";
+    const box = el("div", "shares");
+    const head = el("div", "shares-head");
+    head.append(el("h4", "", "Enforcement point logins"),
+        el("span", "dim", "Each may draw at most " + amount(g, g.share) + " per "
+            + windowText(g.share_window_seconds) + ", enforced by the ledger whatever the PEP asks"));
     box.appendChild(head);
 
     const share = Number(g.share);
     for (const login of g.logins) {
-        const row = document.createElement("div");
-        row.className = "share-row";
-        const who = document.createElement("span");
-        who.className = "share-who";
-        who.textContent = login.holder + (login.pep_ids.length ? " (" + login.pep_ids.join(", ") + ")" : "");
-        const track = document.createElement("div");
-        track.className = "share-track";
+        const row = el("div", "share-row");
+        const who = el("span", "share-who mono", login.holder + (login.pep_ids.length ? " (" + login.pep_ids.join(", ") + ")" : ""));
+        const track = el("div", "share-track");
         track.setAttribute("role", "img");
         if (!login.exempt && share > 0) {
-            const drawn = document.createElement("div");
-            drawn.className = "share-drawn";
+            const drawn = el("div", "share-drawn");
             drawn.style.width = Math.min(100, (Number(login.drawn) / share) * 100) + "%";
             track.appendChild(drawn);
             if (Number(login.lease_size) > 0) {
-                const tick = document.createElement("div");
-                tick.className = "share-lease";
+                const tick = el("div", "share-lease");
                 tick.style.left = Math.min(100, (Number(login.lease_size) / share) * 100) + "%";
                 tick.title = "current lease " + amount(g, login.lease_size);
                 track.appendChild(tick);
             }
         }
-        const text = document.createElement("div");
-        text.className = "share-text";
-        text.textContent = login.exempt
+        const text = el("div", "share-text", login.exempt
             ? "schema owner: not capped (it can write the ledger directly)"
-            : "drawn " + amount(g, login.drawn) + " of " + amount(g, g.share)
+            : "drew " + amount(g, login.drawn) + " of " + amount(g, g.share)
               + " · holds " + amount(g, login.holding)
-              + " · current lease " + amount(g, login.lease_size);
+              + " · current lease " + amount(g, login.lease_size));
         track.setAttribute("aria-label", text.textContent);
         row.append(who, track, text);
         box.appendChild(row);
@@ -237,7 +181,7 @@ async function refresh() {
         // checked.
         const banner = document.getElementById("banner");
         banner.className = "invariant";
-        document.getElementById("verdict").textContent = "dashboard unreachable";
+        document.getElementById("verdict").textContent = "Ledger not reachable";
         document.getElementById("checkmeta").textContent = String(err);
         return;
     }
@@ -248,7 +192,7 @@ async function refresh() {
         ? "All ledger invariants hold"
         : data.violations.length + " invariant violation(s)";
     document.getElementById("checkmeta").textContent =
-        data.budgets_checked + " budgets swept in " + data.check_duration_ms + " ms";
+        data.budgets_checked + " budget" + (data.budgets_checked === 1 ? "" : "s") + " checked in " + data.check_duration_ms + " ms";
 
     AgentIAM.tick(document.getElementById("pools"), data.gauges.length);
     AgentIAM.tick(
@@ -271,17 +215,12 @@ async function refresh() {
     const list = document.getElementById("pools-list");
     list.textContent = "";
     for (const g of data.gauges) list.appendChild(renderPool(g));
-    document.getElementById("empty").style.display = data.gauges.length ? "none" : "block";
+    document.getElementById("empty").hidden = data.gauges.length > 0;
 
     if (!data.invariants_ok) {
-        const box = document.createElement("div");
-        box.className = "viol";
-        for (const v of data.violations) {
-            const d = document.createElement("div");
-            d.textContent = v.detail;
-            box.appendChild(d);
-        }
-        list.appendChild(box);
+        const box = el("div", "alert danger viol");
+        for (const v of data.violations) box.appendChild(el("div", "", v.detail));
+        list.prepend(box);
     }
 }
 
@@ -289,9 +228,11 @@ async function refresh() {
 refresh();
 setInterval(refresh, REFRESH_MS);
 {% else %}
-document.getElementById("verdict").textContent = "no database configured";
+document.getElementById("verdict").textContent = "No ledger database is configured";
 document.getElementById("checkmeta").textContent = "the control plane was started without one";
-document.getElementById("empty").textContent =
+document.getElementById("pools-list").textContent = "";
+document.getElementById("empty").hidden = false;
+document.querySelector("#empty span").textContent =
     "Nothing to report: the control plane was started without a database.";
 {% endif %}
 </script>
